@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { schemaVersion } from "@codeflow/contracts";
 
-const help = "CodeFlow Atlas 0.1.0 (static index preview)\nUsage: codeflow doctor [--json] | index <path> [--json] [--cache <directory>] [--full] | --help | --version\nJS/TS/Python indexing is experimental; local control-flow is experimental; search, flow, path, cfg, files and diagnostics available with --workspace <path>; optional SQLite cache outside workspace: --cache <directory> (existing directory).";
+const help = "CodeFlow Atlas 0.1.0 (static index preview)\nUsage: codeflow doctor [--json] | index <path> [--json] [--cache <directory>] [--full] | --help | --version\nJS/TS/Python indexing is experimental; local control-flow is experimental; search, flow, path, cfg, files, entries and diagnostics available with --workspace <path>; optional SQLite cache outside workspace: --cache <directory> (existing directory).";
 async function run(args: string[]): Promise<number> {
   if (args.length === 0 || (args.length === 1 && args[0] === "--help")) { console.log(help); return 0; }
   if (args.length === 1 && args[0] === "--version") { console.log("0.1.0"); return 0; }
@@ -35,7 +35,7 @@ async function run(args: string[]): Promise<number> {
       return 3;
     }
   }
-  if(["search","flow","path","cfg","files","diagnostics"].includes(args[0]??"")){
+  if(["search","flow","path","cfg","files","entries","diagnostics"].includes(args[0]??"")){
     const {runQueryCommand}=await import("./queries.js");
     return runQueryCommand(args);
   }

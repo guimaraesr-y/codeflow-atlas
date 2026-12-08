@@ -6,14 +6,14 @@ O motor identifica chamadas fetch globais não sombreadas (JS/TS) e APIs importa
 
 Arquivo codeflow.config.json na raiz do workspace, lido pela descoberta segura, sem executar conteúdo. Exemplo:
 
-\`\`\`json
+```json
 {
   "services": [
     {"origin": "https://api.example.test", "root": "backend"},
     {"origin": "http://frontend.test", "root": "frontend"}
   ]
 }
-\`\`\`
+```
 
 Cada origem canônica única mapeia a uma raiz relativa de serviço (ou "." para todo o workspace). O arquivo deve estar incluído na descoberta; configurações aninhadas não definem serviços. Sem traversal, credenciais, query string, fragmento ou origem duplicada. Config inválida gera diagnóstico e não cria links. Config entra no hash de cache. Não prova que o serviço está implantado; é uma declaração fornecida pelo usuário.
 

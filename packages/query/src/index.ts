@@ -6,10 +6,12 @@ type Boundary=Graph["boundaries"][number];
 type Source=Graph["sources"][number];
 type Node=SymbolNode|Control|Boundary|Source;
 export type Direction="out"|"in"|"both";
+export type QueryMode="calls"|"dependencies"|"integrations";
 export type Filter={edgeKinds?:Edge["kind"][];resolutions?:Edge["resolution"][];languages?:Source["language"][];pathPrefix?:string;includeTests?:boolean;includeBoundaries?:boolean};
 export type Budget={maxNodes:number;maxEdges:number;maxScanned:number};
 const defaults:Budget={maxNodes:200,maxEdges:500,maxScanned:50000};
 const callKinds:Edge["kind"][]=["calls","constructs","awaits","callback_candidate","registers","emits","handles","http_candidate","event_candidate"];
+const integrationKinds:Edge["kind"][]=["http_candidate","event_candidate","emits","handles","reads_store","writes_store"];
 const structuralKinds:Edge["kind"][]=["imports","type_imports","exports","contains","extends","implements","references"];
 const cmp=(a:string,b:string)=>a<b?-1:a>b?1:0;
 const hash=(s:string)=>createHash("sha256").update(s).digest("hex");
@@ -68,8 +70,8 @@ export class GraphQuery {
     return undefined;
   }
   private isBoundary(n:Node):n is Boundary{return "reason" in n;}
-  private filter(f:Filter={},mode:"calls"|"dependencies"="calls"){
-    const kinds=f.edgeKinds??(mode==="calls"?callKinds:structuralKinds);
+  private filter(f:Filter={},mode:QueryMode="calls"){
+    const kinds=f.edgeKinds??(mode==="calls"?callKinds:mode==="dependencies"?structuralKinds:integrationKinds);
     if(!Array.isArray(kinds)||kinds.some(k=>!EdgeKind.safeParse(k).success||k.startsWith("control_")))throw new QueryError("Invalid interprocedural edge kind");
     if(f.resolutions!==undefined&&(!Array.isArray(f.resolutions)||f.resolutions.some(r=>!Resolution.safeParse(r).success)))throw new QueryError("Invalid resolution filter");
     if(f.languages!==undefined&&(!Array.isArray(f.languages)||f.languages.some(l=>!["javascript","typescript","python"].includes(l))))throw new QueryError("Invalid language filter");
@@ -120,9 +122,9 @@ export class GraphQuery {
     const end=Math.min(offset+limit,hits.length);
     return structuredClone({...this.base(),total:hits.length,items:hits.slice(offset,end),cursor:end<hits.length?fingerprint+"."+end:null});
   }
-  neighbors(roots:string[],options:{direction?:Direction;depth?:number;mode?:"calls"|"dependencies";filter?:Filter;budget?:Partial<Budget>}={}){
+  neighbors(roots:string[],options:{direction?:Direction;depth?:number;mode?:QueryMode;filter?:Filter;budget?:Partial<Budget>}={}){
     const b=budget(options.budget),depth=integer(options.depth??2,0,100,"depth"),direction=options.direction??"out",mode=options.mode??"calls";
-    if(!["out","in","both"].includes(direction)||!["calls","dependencies"].includes(mode))throw new QueryError("Invalid graph query mode");
+    if(!["out","in","both"].includes(direction)||!["calls","dependencies","integrations"].includes(mode))throw new QueryError("Invalid graph query mode");
     if(!Array.isArray(roots)||!roots.length||roots.length>100||roots.some(r=>typeof r!=="string"))throw new QueryError("Invalid roots");
     roots=[...new Set(roots)];
     if(roots.length>b.maxNodes)throw new QueryError("Root count exceeds budget");
@@ -148,9 +150,9 @@ export class GraphQuery {
     return structuredClone({...this.base(),roots,direction,depth,mode,nodes:[...distances].map(([id,distance])=>({id,distance,node:this.require(id),source:this.source(this.require(id))??null})),
       edges:[...selected.values()],scanned:Math.min(scanned,b.maxScanned),truncated:truncationReason!==null,truncationReason});
   }
-  path(from:string,to:string,options:{maxDepth?:number;filter?:Filter;budget?:Partial<Budget>;mode?:"calls"|"dependencies"}={}){
+  path(from:string,to:string,options:{maxDepth?:number;filter?:Filter;budget?:Partial<Budget>;mode?:QueryMode}={}){
     const b=budget(options.budget),maxDepth=integer(options.maxDepth??20,0,100,"maxDepth"),mode=options.mode??"calls";
-    if(!["calls","dependencies"].includes(mode))throw new QueryError("Invalid path mode");
+    if(!["calls","dependencies","integrations"].includes(mode))throw new QueryError("Invalid path mode");
     const f=this.filter(options.filter,mode);
     if(!f.node(this.require(from))||!f.node(this.require(to)))throw new QueryError("Endpoint excluded by filter");
     const prev=new Map<string,{from:string;edge:Edge}>(),distances=new Map<string,number>([[from,0]]),queue=[from];
@@ -172,9 +174,9 @@ export class GraphQuery {
     return structuredClone({...this.base(),from,to,maxDepth,status:found?"found":truncationReason?"truncated":"not_found_within_depth",
       nodes:ids.map(id=>({id,node:this.require(id),source:this.source(this.require(id))??null})),edges,scanned:Math.min(scanned,b.maxScanned),truncated:truncationReason!==null,truncationReason});
   }
-  fileGraph(options:{mode?:"calls"|"dependencies";filter?:Filter;budget?:Partial<Budget>}={}){
+  fileGraph(options:{mode?:QueryMode;filter?:Filter;budget?:Partial<Budget>}={}){
     const mode=options.mode??"dependencies";
-    if(!["calls","dependencies"].includes(mode))throw new QueryError("Invalid graph query mode");
+    if(!["calls","dependencies","integrations"].includes(mode))throw new QueryError("Invalid graph query mode");
     const b=budget(options.budget),f=this.filter(options.filter,mode);
     const nodes=new Map<string,Source>(),edges:Edge[]=[];
     const groups=new Map<string,{fromFileId:string;toFileId:string;kind:Edge["kind"];resolution:Edge["resolution"];count:number;edgeIds:string[]}>();
@@ -197,6 +199,37 @@ export class GraphQuery {
     }
     return structuredClone({...this.base(),mode,files:[...nodes.values()],groups:[...groups.values()],edges,
       scanned:Math.min(scanned,b.maxScanned),truncated:truncationReason!==null,truncationReason});
+  }
+  entries(options:{framework?:string;entryType?:string;method?:string;query?:string;filter?:Filter;limit?:number;cursor?:string}={}){
+    for(const value of [options.framework,options.entryType,options.method,options.query])
+      if(value!==undefined&&(typeof value!=="string"||!value.trim()||value.length>256))throw new QueryError("Invalid entry filter");
+    const limit=integer(options.limit??50,1,200,"limit");
+    const f=this.filter(options.filter);
+    const query=options.query?normalized(options.query.trim()):undefined;
+    const fingerprint=hash(JSON.stringify([this.snapshotId,"entries",options.framework??null,options.entryType??null,options.method??null,query??null,
+      options.filter?.languages??null,options.filter?.pathPrefix??null,options.filter?.includeTests??null]));
+    let offset=0;
+    if(options.cursor!==undefined){
+      if(typeof options.cursor!=="string"||options.cursor.length>256)throw new QueryError("Invalid cursor");
+      const [sig,raw,...rest]=options.cursor.split(".");
+      if(sig!==fingerprint||rest.length||!raw||!/^\d+$/.test(raw))throw new QueryError("Cursor belongs to another entry query or snapshot");
+      offset=integer(Number(raw),0,this.graph.symbols.length,"cursor");
+    }
+    const hits=this.graph.symbols.filter(s=>{
+      if(s.kind!=="entry"||!f.node(s))return false;
+      const a=s.attributes,source=this.sources.get(s.fileId)!;
+      if(options.framework&&a.framework!==options.framework)return false;
+      if(options.entryType&&a.entryType!==options.entryType)return false;
+      if(options.method&&a.method!==options.method)return false;
+      return !query||normalized(s.name+" "+source.relativePath+" "+s.qualifiedName).includes(query);
+    }).sort((a,b)=>cmp(a.name,b.name)||cmp(this.sources.get(a.fileId)!.relativePath,this.sources.get(b.fileId)!.relativePath)||cmp(a.id,b.id));
+    if(offset>hits.length)throw new QueryError("Cursor outside result set");
+    const end=Math.min(offset+limit,hits.length);
+    const items=hits.slice(offset,end).map(symbol=>{
+      const edges=(this.outgoing.get(symbol.id)??[]).filter(e=>e.kind==="handles");
+      return {symbol,source:this.sources.get(symbol.fileId)!,handlerCount:edges.length,unresolvedHandlers:edges.filter(e=>e.resolution==="unresolved").length};
+    });
+    return structuredClone({...this.base(),total:hits.length,items,cursor:end<hits.length?fingerprint+"."+end:null});
   }
   cfg(symbolId:string){
     const owner=this.symbols.get(symbolId);if(!owner)throw new QueryError("Unknown symbol ID");

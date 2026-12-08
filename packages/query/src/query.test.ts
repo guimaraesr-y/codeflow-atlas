@@ -84,3 +84,23 @@ test("file aggregation preserves occurrence cardinality and evidence",()=>{
   assert.doesNotThrow(()=>q.assertSnapshot("snap1"));
   assert.throws(()=>q.assertSnapshot("old"),QueryError);
 });
+
+test("entry catalog filters and pages deterministically; integration mode isolates contract edges",()=>{
+  const g=graph();
+  const base=g.symbols[0]!;
+  g.symbols.push({...base,id:"entry-a",kind:"entry",name:"GET /orders",qualifiedName:"GET /orders",attributes:{framework:"express",entryType:"http",method:"GET"}});
+  g.symbols.push({...base,id:"entry-b",kind:"entry",name:"POST /orders",qualifiedName:"POST /orders",attributes:{framework:"fastapi",entryType:"http",method:"POST"}});
+  g.edges.push({...g.edges[0]!,id:"entry-handle",fromId:"entry-a",toId:base.id,kind:"handles",resolution:"inferred"});
+  g.edges.push({...g.edges[0]!,id:"http-link",fromId:base.id,toId:"entry-b",kind:"http_candidate",resolution:"inferred"});
+  const q=new GraphQuery(g);
+  const page=q.entries({limit:1});assert.equal(page.total,2);assert.equal(page.items[0]?.symbol.id,"entry-a");assert.ok(page.cursor);
+  assert.equal(page.items[0]?.handlerCount,1);
+  assert.equal(q.entries({limit:1,cursor:page.cursor!}).items[0]?.symbol.id,"entry-b");
+  assert.throws(()=>q.entries({framework:"fastapi",cursor:page.cursor!}),QueryError);
+  assert.equal(q.entries({framework:"fastapi",method:"POST",query:"orders"}).total,1);
+  assert.equal(q.entries({entryType:"task"}).total,0);
+  const flow=q.neighbors(["entry-a"],{mode:"integrations",depth:3});
+  assert.deepEqual(flow.edges.map(e=>e.kind).sort(),["handles","http_candidate"]);
+  assert.equal(q.path("entry-a","entry-b",{mode:"integrations"}).status,"found");
+  assert.equal(q.neighbors(["entry-a"],{mode:"dependencies"}).edges.length,0);
+});

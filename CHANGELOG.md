@@ -12,4 +12,5 @@
 - Framework entry discovery for Express, NestJS and static Next.js routing; React JSX component and handler candidates. Search and flow work from route entry to handler and services.
 - Python framework adapters: FastAPI/Flask HTTP decorators, local router/blueprint prefixes, Django literal URLconf, Celery task entries and same-file dispatch candidates.
 - Cross-language HTTP candidates via literal fetch/requests/httpx and explicit origin-to-service-root configuration; exact method/path, provenance at both endpoints, ambiguity groups.
+- Entry catalog with framework/type/method filters, stable pagination and handler counts; integration-only traversal mode for flow/path/files.
 - No UI yet; event contracts, fine-grained dependency invalidation and direct SQL queries remain future work.
