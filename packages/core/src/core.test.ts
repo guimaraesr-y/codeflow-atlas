@@ -270,3 +270,81 @@ test("CFG: per-function limit retains symbol and other functions",t=>{
   assert.ok(g.controls.some(n=>n.ownerSymbolId===small.id));
   assert.ok(g.diagnostics.some(d=>d.code==="CFG_LIMIT"));
 });
+
+test("Python framework routes from verified imports and lexical factory bindings",t=>{
+  const p=temp(t);
+  writeFileSync(join(p,"api.py"),[
+    "from fastapi import FastAPI as API, APIRouter",
+    "from flask import Flask, Blueprint",
+    "app = API()",
+    "router = APIRouter(prefix='/v1')",
+    "flask = Flask(__name__)",
+    "bp = Blueprint('b', __name__, url_prefix='/shop')",
+    "@app.get('/health')",
+    "def health(): pass",
+    "@router.post('/orders')",
+    "async def order(): save()",
+    "def save(): pass",
+    "@flask.route('/home', methods=['GET','POST'])",
+    "def home(): pass",
+    "@bp.get('/items')",
+    "def items(): pass",
+    "class Fake:",
+    "    def get(self, x): return lambda f: f",
+    "fake = Fake()",
+    "@fake.get('/no')",
+    "def no(): pass",
+    "path = '/dynamic'",
+    "@app.get(path)",
+    "def dynamic(): pass",
+  ].join("\n"));
+  const g=indexWorkspace(p);assert.equal(g.snapshot.status,"complete",JSON.stringify(g.diagnostics));
+  assert.deepEqual(g.symbols.filter(s=>s.kind==="entry").map(s=>s.name).sort(),
+    ["GET /health","GET /home","GET /shop/items","POST /home","POST /v1/orders"]);
+  assert.ok(g.edges.filter(e=>e.kind==="handles").every(e=>e.resolution==="inferred"));
+  const order=g.symbols.find(s=>s.name==="POST /v1/orders")!;
+  assert.ok(g.edges.some(e=>e.fromId===order.id&&e.kind==="handles"&&e.toId===g.symbols.find(s=>s.name==="order")?.id));
+});
+test("Django URLconf binds imported view; Celery dispatch uses task entry",t=>{
+  const p=temp(t);
+  writeFileSync(join(p,"views.py"),"def view(request): pass\n");
+  writeFileSync(join(p,"urls.py"),"from django.urls import path as route\nfrom views import view\nurlpatterns=[route('orders/',view),route('unknown/', missing)]\n");
+  writeFileSync(join(p,"tasks.py"),[
+    "from celery import shared_task as task, Celery",
+    "app = Celery('demo')",
+    "@task(name='mail.send')",
+    "def mail(): pass",
+    "@app.task",
+    "def clean(): pass",
+    "def run(): mail.delay(); clean.apply_async()",
+  ].join("\n"));
+  const g=indexWorkspace(p);assert.equal(g.snapshot.status,"complete",JSON.stringify(g.diagnostics));
+  const entry=g.symbols.filter(s=>s.kind==="entry");
+  assert.deepEqual(entry.map(s=>s.name).sort(),["ANY /orders/","ANY /unknown/","TASK clean","TASK mail.send"]);
+  const route=entry.find(s=>s.name==="ANY /orders/")!;
+  assert.ok(g.edges.some(e=>e.fromId===route.id&&e.kind==="handles"&&e.toId===g.symbols.find(s=>s.name==="view")?.id));
+  const run=g.symbols.find(s=>s.name==="run")!;
+  assert.equal(g.edges.filter(e=>e.fromId===run.id&&e.kind==="emits"&&entry.some(s=>s.id===e.toId)).length,2);
+  assert.ok(g.edges.some(e=>e.kind==="handles"&&e.resolution==="unresolved"));
+});
+test("Python framework negatives: local shadow modules, reassignment, conditional imports",t=>{
+  const p=temp(t);
+  writeFileSync(join(p,"fastapi.py"),"class FastAPI: pass");
+  writeFileSync(join(p,"a.py"),[
+    "from fastapi import FastAPI",
+    "from flask import Flask",
+    "a=FastAPI()",
+    "@a.get('/fake')",
+    "def one(): pass",
+    "b=Flask(__name__)",
+    "b=object()",
+    "@b.get('/fake2')",
+    "def two(): pass",
+    "if flag:",
+    "    from celery import shared_task",
+    "@shared_task",
+    "def three(): pass",
+  ].join("\n"));
+  const g=indexWorkspace(p);
+  assert.equal(g.symbols.filter(s=>s.kind==="entry").length,0);
+});

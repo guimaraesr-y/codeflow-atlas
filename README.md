@@ -61,6 +61,7 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 | [14 — Consultas do grafo](docs/14-graph-query.md) | Busca, vizinhança, caminhos, CFG e agrupamento |
 | [15 — Snapshots e cache](docs/15-snapshot-cache.md) | SQLite local e reaproveitamento incremental |
 | [16 — Frameworks JS/TS](docs/16-js-frameworks.md) | Entradas Express, Nest, Next e React |
+| [17 — Frameworks Python](docs/17-python-frameworks.md) | FastAPI, Flask, Django e Celery |
 | [AGENTS.md](AGENTS.md) | Contrato dos agentes |
 
 ## Princípios

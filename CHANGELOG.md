@@ -10,4 +10,5 @@
 - Snapshot-scoped graph queries: ranked search with cursor, bounded BFS neighbors/path, file aggregation, CFG and diagnostics, plus CLI commands.
 - Opt-in SQLite snapshot store, transactional immutable publication, three-snapshot retention, validated language partition reuse, explicit read-only historical queries and full reindex option.
 - Framework entry discovery for Express, NestJS and static Next.js routing; React JSX component and handler candidates. Search and flow work from route entry to handler and services.
-- No UI yet; Python adapters, cross-language contracts, fine-grained dependency invalidation and direct SQL queries remain future work.
+- Python framework adapters: FastAPI/Flask HTTP decorators, local router/blueprint prefixes, Django literal URLconf, Celery task entries and same-file dispatch candidates.
+- No UI yet; cross-language contracts, fine-grained dependency invalidation and direct SQL queries remain future work.
