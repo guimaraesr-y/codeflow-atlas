@@ -6,6 +6,12 @@
     },
     {
       "path": "apps/cli"
+    },
+    {
+      "path": "packages/analyzer-ts"
+    },
+    {
+      "path": "packages/core"
     }
   ]
 }

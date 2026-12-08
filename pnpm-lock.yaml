@@ -26,12 +26,36 @@ importers:
       '@codeflow/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@codeflow/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+
+  packages/analyzer-ts:
+    dependencies:
+      '@codeflow/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
 
   packages/contracts:
     dependencies:
       zod:
         specifier: 4.6.6
         version: 4.6.6
+
+  packages/core:
+    dependencies:
+      '@codeflow/analyzer-ts':
+        specifier: workspace:*
+        version: link:../analyzer-ts
+      '@codeflow/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      ignore:
+        specifier: 7.0.17
+        version: 7.0.17
 
 packages:
 

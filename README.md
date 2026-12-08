@@ -6,13 +6,13 @@
 
 Explorador visual de fluxos de execução potenciais para JavaScript, TypeScript e Python.
 
-![Status](https://img.shields.io/badge/status-foundation-blue)
+![Status](https://img.shields.io/badge/status-static%20index%20preview-blue)
 ![Languages](https://img.shields.io/badge/languages-JS%20%7C%20TS%20%7C%20Python-blue)
 ![Mode](https://img.shields.io/badge/mode-local%20first-green)
 
 </div>
 
-> Especificação v0.1 aprovada. Fundação em implementação; analisadores e interface ainda não disponíveis. Diagramas conceituais.
+> Especificação v0.1 aprovada. Fundação concluída; índice estático JS/TS experimental disponível via CLI. Python e interface visual ainda não disponíveis. Diagramas conceituais.
 
 ## Por quê?
 
@@ -54,6 +54,7 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 | [07 — Qualidade](docs/07-quality.md) | Testes, benchmarks e aceite |
 | [08 — Roadmap](docs/08-roadmap.md) | Ciclos e aprovação |
 | [09 — Decisões](docs/09-decisions.md) | ADRs e alternativas |
+| [10 — Cobertura experimental](docs/10-static-index-preview.md) | Capacidades verificadas e lacunas do índice |
 | [AGENTS.md](AGENTS.md) | Contrato dos agentes |
 
 ## Princípios
@@ -63,7 +64,7 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 - Análise reproduzível, incremental, extensível e local.
 - Falhas parciais não invalidam o índice inteiro.
 
-## Desenvolvimento — fundação
+## Desenvolvimento — índice estático experimental
 
 Pré-requisitos: Node.js 22.13+ (linha 22), Python 3.11–3.13. Use pnpm 10.20.0 sem instalação global:
 
@@ -71,6 +72,8 @@ Pré-requisitos: Node.js 22.13+ (linha 22), Python 3.11–3.13. Use pnpm 10.20.0
 npx --yes pnpm@10.20.0 install --frozen-lockfile
 npx --yes pnpm@10.20.0 check
 node apps/cli/dist/main.js doctor --json
+node apps/cli/dist/main.js index fixtures/mixed
+node apps/cli/dist/main.js index fixtures/mixed --json
 ```
 
-A CLI inicial oferece apenas doctor, --help e --version. A análise de código ainda não foi implementada. Licença e distribuição pública ainda não definidas.
+O comando index produz um resumo; --json retorna o grafo em memória, sem persistência. Exit 4 representa resultado parcial (por exemplo, Python ainda não analisado). O JSON contém nomes e localizações potencialmente sensíveis. Veja [cobertura experimental](docs/10-static-index-preview.md). Licença e distribuição pública ainda não definidas.
