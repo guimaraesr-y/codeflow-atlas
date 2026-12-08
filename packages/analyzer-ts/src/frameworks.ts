@@ -9,6 +9,7 @@ type Context={
   external:(name:string)=>boolean;configs:ReadonlyMap<string,string>;entry:Entry;relation:Relation;
   unknown:(site:ts.Node,from:SymbolNode,label:string,reason:string)=>void;
   limit:()=>void;
+  http:(site:ts.Node,from:SymbolNode,origin:string,method:string,path:string)=>void;
 };
 const verbs=new Set(["get","post","put","patch","delete","head","options","all"]);
 const nestVerbs=new Set(["Get","Post","Put","Patch","Delete","Head","Options","All"]);
@@ -96,6 +97,25 @@ export function analyzeFrameworks(c:Context){
   const reactProject=(external("react")?manifest(c,"react"):undefined)??(external("next")?manifest(c,"next"):undefined);
   function visit(n:ts.Node,owner:SymbolNode){
     const current=nodeMap.get(n)??owner;
+    if(ts.isCallExpression(n)&&ts.isIdentifier(n.expression)&&n.expression.text==="fetch"&&!checker.getSymbolAtLocation(n.expression)?.declarations?.length&&n.arguments.length>=1&&n.arguments.length<=2){
+      const raw=text(n.arguments[0]);
+      let method:string|undefined="GET";
+      const init=n.arguments[1];
+      if(init){
+        if(!ts.isObjectLiteralExpression(init))method=undefined;
+        else for(const prop of init.properties){
+          if(!ts.isPropertyAssignment(prop)||(!ts.isIdentifier(prop.name)&&!ts.isStringLiteral(prop.name))){method=undefined;break;}
+          if(prop.name.text==="method"){const val=text(prop.initializer);method=val?.toUpperCase();if(!method)break;}
+        }
+      }
+      if(raw&&method&&verbs.has(method.toLowerCase())&&method!=="ALL"&&raw.length<=1024&&!/[?#\\\u0000-\u0020\u007f]/.test(raw)&&/^https?:\/\//i.test(raw)&&!raw.split("/").some(s=>s==="."||s==="..")){
+        try{
+          const url=new URL(raw);
+          if(["http:","https:"].includes(url.protocol)&&!url.username&&!url.password&&/^\/[A-Za-z0-9_./~-]*$/.test(url.pathname)&&!url.pathname.includes("//")&&!raw.includes("%")&&reserve())
+            c.http(n,current,url.origin,method,url.pathname);
+        }catch{/* dynamic or invalid URL: generic call remains */}
+      }
+    }
     if(ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)){
       const obj=n.expression.expression,r=receiver(obj),method=n.expression.name.text;
       const path=text(n.arguments[0]);
