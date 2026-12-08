@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { projectResolution } from "./projects.js";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type { Graph, Source, SymbolNode, Edge, Diagnostic } from "@codeflow/contracts";
@@ -7,7 +8,7 @@ export interface AnalyzerInput { source: Source; text?: string }
 export interface Facts { sources: Source[]; symbols: SymbolNode[]; boundaries: Graph["boundaries"]; edges: Edge[]; diagnostics: Diagnostic[] }
 const digest=(s:string)=>createHash("sha256").update(s).digest("hex");
 const virtual=(p:string)=>"/workspace/"+p;
-const version="ts-0.1";
+const version="ts-0.2";
 type Executable=ts.FunctionDeclaration|ts.FunctionExpression|ts.ArrowFunction|ts.MethodDeclaration|ts.ConstructorDeclaration|ts.GetAccessorDeclaration|ts.SetAccessorDeclaration;
 function executable(n:ts.Node):n is Executable {
   return ts.isFunctionDeclaration(n)||ts.isFunctionExpression(n)||ts.isArrowFunction(n)||ts.isMethodDeclaration(n)||ts.isConstructorDeclaration(n)||ts.isGetAccessorDeclaration(n)||ts.isSetAccessorDeclaration(n);
@@ -50,24 +51,9 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
   const diagnostic=(code:string,message:string,source?:Source):void=>{
     result.diagnostics.push({code,message,severity:"warning",recoverable:true,...(source?{fileId:source.fileId}:{})});
   };
-  let configOptions:ts.CompilerOptions={};
-  const rootConfig=configs.get("tsconfig.json")??configs.get("jsconfig.json");
-  if(rootConfig!==undefined) {
-    const cfg=ts.parseConfigFileTextToJson("tsconfig.json",rootConfig);
-    if(cfg.error) diagnostic("CONFIG_PARSE","Root configuration could not be parsed");
-    else {
-      const opts=ts.convertCompilerOptionsFromJson(cfg.config?.compilerOptions??{},"/workspace");
-      configOptions=opts.options;
-      if(opts.errors.length) diagnostic("CONFIG_OPTIONS","Some compiler options are invalid or unsupported");
-      if(cfg.config?.extends||cfg.config?.references||cfg.config?.include||cfg.config?.exclude||cfg.config?.files)
-        diagnostic("CONFIG_PARTIAL","Project references, extends and file selection are not yet evaluated; discovery controls input");
-    }
-  }
-  if([...configs.keys()].some(p=>p.includes("/")&&/(tsconfig|jsconfig).*\.json$/.test(p)))
-    diagnostic("NESTED_CONFIG","Nested project configurations are not yet evaluated");
-  // The compiler sees only this in-memory virtual tree; it cannot read target dependencies or execute loaders.
-  const options:ts.CompilerOptions={target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.NodeNext,moduleResolution:ts.ModuleResolutionKind.NodeNext,
-    jsx:ts.JsxEmit.Preserve,...configOptions,allowJs:true,noLib:true,noEmit:true,skipLibCheck:true,noResolve:false};
+  const projects=projectResolution(fs,usable.map(f=>virtual(f.source.relativePath)),diagnostic);
+  // No target filesystem or plugins; resolve modules using each source's project options.
+  const options=projects.options;
   const normalize=(p:string)=>posix.normalize(p.replaceAll("\\","/"));
   const host:ts.CompilerHost={
     getSourceFile:(p,lang)=>{const text=fs.get(normalize(p));return text===undefined?undefined:ts.createSourceFile(p,text,lang,true);},
@@ -75,6 +61,8 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
     getCurrentDirectory:()=>"/workspace",getDirectories:p=>[...(childDirs.get(normalize(p))??[])],
     fileExists:p=>fs.has(normalize(p)),readFile:p=>fs.get(normalize(p)),directoryExists:p=>dirs.has(normalize(p)),
     realpath:normalize,getCanonicalFileName:normalize,useCaseSensitiveFileNames:()=>true,getNewLine:()=>"\n",
+    resolveModuleNameLiterals:(literals,file)=>literals.map(l=>projects.resolve(l.text,file,
+      ts.isExternalModuleReference(l.parent)?"require":ts.isCallExpression(l.parent)&&l.parent.expression.kind===ts.SyntaxKind.ImportKeyword?"import":undefined)),
   };
   const program=ts.createProgram({rootNames:usable.map(f=>virtual(f.source.relativePath)),options,host});
   const checker=program.getTypeChecker();
@@ -103,12 +91,12 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
     if(!boundaryIds.has(id)) {boundaryIds.add(id);result.boundaries.push({id,kind,label:name,expression:name,reason});}
     return {id};
   }
-  function addEdge(sf:ts.SourceFile,n:ts.Node,from:{id:string},to:{id:string},kind:Edge["kind"],resolution:Edge["resolution"],ruleId:string,rationale:string) {
+  function addEdge(sf:ts.SourceFile,n:ts.Node,from:{id:string},to:{id:string},kind:Edge["kind"],resolution:Edge["resolution"],ruleId:string,rationale:string,candidateGroupId?:string) {
     const source=sourceMap.get(sf.fileName)!;
     const id="edge:"+digest([from.id,to.id,kind,source.fileId,n.getStart(sf),n.getEnd()].join("\0"));
     if(seenEdges.has(id)) return;
     seenEdges.add(id);
-    result.edges.push({id,fromId:from.id,toId:to.id,kind,resolution,attributes:{},evidence:[
+    result.edges.push({id,fromId:from.id,toId:to.id,kind,resolution,...(candidateGroupId?{candidateGroupId}:{}),attributes:{},evidence:[
       {fileId:source.fileId,sourceHash:source.contentHash,span:span(sf,n),ruleId,adapterVersion:version,rationale}
     ]});
   }
@@ -191,6 +179,14 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
     const unique=[...new Map((concrete.length?concrete:matches).map(m=>[m.id,m])).values()];
     return unique.length===1?unique[0]:undefined;
   }
+  function typeOnly(s:ts.Symbol|undefined):boolean {
+    for(const d of s?.declarations??[]) {
+      if(ts.isImportSpecifier(d)&&d.isTypeOnly)return true;
+      let p:ts.Node|undefined=d;
+      while(p&&!ts.isSourceFile(p)){if(ts.isImportClause(p)&&p.isTypeOnly)return true;p=p.parent;}
+    }
+    return false;
+  }
   function importedModule(s:ts.Symbol|undefined):string|undefined {
     for(const d of s?.declarations??[]) {
       let p:ts.Node|undefined=d;
@@ -200,15 +196,11 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
       }
     }
   }
-  const localAlias=(name:string)=>Object.keys(options.paths??{}).some(key=>{
-    const i=key.indexOf("*");
-    return i<0?key===name:name.startsWith(key.slice(0,i))&&name.endsWith(key.slice(i+1));
-  });
-  function moduleTarget(sf:ts.SourceFile,name:string) {
-    const resolved=ts.resolveModuleName(name,sf.fileName,options,host).resolvedModule;
+  function moduleTarget(sf:ts.SourceFile,name:string,usage?:"import"|"require") {
+    const resolved=projects.resolve(name,sf.fileName,usage).resolvedModule;
     const module=resolved&&moduleMap.get(resolved.resolvedFileName);
-    if(module) return {to:module,resolution:"resolved" as const};
-    const internal=name.startsWith(".")||name.startsWith("/")||name.startsWith("#")||localAlias(name);
+    if(module) return {to:module,resolution:projects.uncertain.has(sf.fileName)?"inferred" as const:"resolved" as const};
+    const internal=projects.isInternal(name,sf.fileName);
     return {to:boundary(internal?"unresolved":"external",name,internal?"Module not resolved inside workspace":"Module outside indexed workspace"),resolution:internal?"unresolved" as const:"external" as const};
   }
   for(const sf of parsed) {
@@ -216,6 +208,22 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
     const module=moduleMap.get(sf.fileName)!;
     function calls(n:ts.Node,parent:SymbolNode) {
       const current=nodeMap.get(n)??parent;
+      if(ts.isHeritageClause(n)) {
+        for(const type of n.types) {
+          const expr=type.expression;
+          const t=target(checker.getSymbolAtLocation(ts.isPropertyAccessExpression(expr)?expr.name:expr));
+          const to=t??boundary("unresolved",expr.getText(sf),"Heritage target not statically established");
+          addEdge(sf,type,current,to,n.token===ts.SyntaxKind.ImplementsKeyword?"implements":"extends",
+            t?(source.parseStatus==="parsed"&&!projects.uncertain.has(sf.fileName)?"resolved":"inferred"):"unresolved","A-06","Explicit heritage declaration");
+        }
+      }
+      if(ts.isIdentifier(n)&&!(("name" in n.parent)&&n.parent.name===n)&&!ts.isImportSpecifier(n.parent)&&!ts.isExportSpecifier(n.parent)&&
+        !ts.isImportClause(n.parent)&&!ts.isNamespaceImport(n.parent)&&!ts.isPropertyAccessExpression(n.parent)&&
+        !(ts.isCallExpression(n.parent)&&n.parent.expression===n)&&!(ts.isNewExpression(n.parent)&&n.parent.expression===n)) {
+        const t=target(checker.getSymbolAtLocation(n));
+        if(t&&t.id!==current.id) addEdge(sf,n,current,t,"references",
+          source.parseStatus==="parsed"&&!projects.uncertain.has(sf.fileName)?"resolved":"inferred","A-05","Lexical symbol reference (not execution)");
+      }
       if(ts.isImportDeclaration(n)||ts.isExportDeclaration(n)) {
         const name=literal(n.moduleSpecifier);
         if(name) {
@@ -236,15 +244,16 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
         if(isImport||isRequire) {
           const name=literal(n.arguments?.[0]);
           if(name) {
-            const m=moduleTarget(sf,name);
+            const m=moduleTarget(sf,name,isRequire?"require":"import");
             addEdge(sf,n,current,m.to,"imports",isImport&&m.resolution==="resolved"?"inferred":m.resolution,"A-15",isImport?"Dynamic import with literal specifier":"CommonJS literal require");
           } else addEdge(sf,n,current,boundary("unresolved",expr.getText(sf),"Non-literal module specifier"),"imports","unresolved","A-07","Computed module specifier");
         } else if(!sf.isDeclarationFile) {
           const property=ts.isPropertyAccessExpression(expr);
           const symbol=checker.getSymbolAtLocation(property?expr.name:expr);
-          let t=target(symbol);
+          let t=typeOnly(symbol)?undefined:target(symbol);
+          if(t&&t.kind==="class"&&!ts.isNewExpression(n))t=undefined;
           let resolution:Edge["resolution"]="resolved";
-          if(t&&(property||t.attributes.declarationOnly===true||source.parseStatus!=="parsed"||sourceById.get(t.fileId)?.parseStatus!=="parsed"||dynamicFiles.has(sf.fileName))) resolution="inferred";
+          if(t&&(property||t.attributes.declarationOnly===true||source.parseStatus!=="parsed"||sourceById.get(t.fileId)?.parseStatus!=="parsed"||dynamicFiles.has(sf.fileName)||projects.uncertain.has(sf.fileName))) resolution="inferred";
           if(t&&ts.isNewExpression(n)&&t.kind==="class") {
             const cls=t;
             const ctor=constructors.get(cls.id)??[];
@@ -252,13 +261,39 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
             else resolution="inferred";
           }
           // A type-checker signature alone is not proof of a runtime target.
-          if(!t&&!mutated.has(symbol as ts.Symbol)&&(property||ts.isIdentifier(expr))) {
+          if(!t&&!typeOnly(symbol)&&!mutated.has(symbol as ts.Symbol)&&(property||ts.isIdentifier(expr))) {
             const sig=checker.getResolvedSignature(n);
             const mapped=sig?.declaration&&nodeMap.get(sig.declaration);
             if(mapped&&property) {t=mapped;resolution="inferred";}
           }
+          for(const arg of n.arguments??[]) {
+            const cb=nodeMap.get(arg)??(ts.isIdentifier(arg)?target(checker.getSymbolAtLocation(arg)):undefined);
+            if(cb&&["function","method","arrow","closure"].includes(cb.kind)) addEdge(sf,arg,current,cb,"callback_candidate","inferred","A-07","Callable passed as argument; invocation is not proven");
+          }
+          if(property&&!ts.isNewExpression(n)) {
+            const receiver=checker.getTypeAtLocation(expr.expression);
+            if(receiver.isUnion()) {
+              const candidates=new Map<string,SymbolNode>();
+              let unknown=false;
+              for(const branch of receiver.types) {
+                const method=target(checker.getPropertyOfType(branch,expr.name.text));
+                if(method&&["function","method","arrow","closure"].includes(method.kind))candidates.set(method.id,method);
+                else unknown=true;
+              }
+              if(candidates.size>1||(candidates.size&&unknown)) {
+                const group="candidate:"+digest([source.fileId,n.getStart(sf),n.getEnd()].join("\0"));
+                const choices:{id:string}[]=[...candidates.values()];
+                if(unknown)choices.push(boundary("unresolved",expr.getText(sf),"A union branch has no indexed implementation"));
+                for(const choice of choices){
+                  addEdge(sf,n,current,choice,"calls","ambiguous","A-06","Union receiver: possible member target",group);
+                  if(ts.isAwaitExpression(n.parent))addEdge(sf,n.parent,current,choice,"awaits","ambiguous","A-08","Await of ambiguous call",group);
+                }
+                ts.forEachChild(n,c=>calls(c,current));return;
+              }
+            }
+          }
           const mod=importedModule(symbol);
-          const ext=mod&&!t&&moduleTarget(sf,mod).resolution==="external";
+          const ext=!typeOnly(symbol)&&mod&&!t&&moduleTarget(sf,mod).resolution==="external";
           const to=t??boundary(ext?"external":"unresolved",expr.getText(sf),ext?"Imported outside workspace":"No unique static target");
           if(!t) resolution=ext?"external":"unresolved";
           const kind=ts.isNewExpression(n)?"constructs":"calls";

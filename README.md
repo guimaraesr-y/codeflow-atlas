@@ -54,7 +54,8 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 | [07 — Qualidade](docs/07-quality.md) | Testes, benchmarks e aceite |
 | [08 — Roadmap](docs/08-roadmap.md) | Ciclos e aprovação |
 | [09 — Decisões](docs/09-decisions.md) | ADRs e alternativas |
-| [10 — Cobertura experimental](docs/10-static-index-preview.md) | Capacidades verificadas e lacunas do índice |
+| [10 — Cobertura experimental](docs/10-static-index-preview.md) | Capacidades do índice inicial |
+| [11 — Resolução por projeto](docs/11-project-resolution.md) | Monorepo, evidências, oracle e worker |
 | [AGENTS.md](AGENTS.md) | Contrato dos agentes |
 
 ## Princípios

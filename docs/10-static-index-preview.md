@@ -1,5 +1,7 @@
 # 10 — Índice estático experimental (ciclo 2a)
 
+Registro histórico do ciclo 2a. Para capacidades posteriores, veja [11 — Resolução por projeto](11-project-resolution.md).
+
 ## Entrega
 
 CLI index <path> [--json] constrói um snapshot em memória, com descoberta limitada, arquivos e diagnósticos, módulos, funções, classes, métodos, construtores, interfaces e types, imports/reexports e chamadas com evidência de arquivo, linha e coluna. Nunca executa o alvo. JSON explicita resolved, inferred, unresolved e external. Métodos por propriedade são candidatos, não certeza de dispatch.
