@@ -1,14 +1,15 @@
 import ts from "typescript";
+import {buildCFG} from "./cfg.js";
 import { projectResolution } from "./projects.js";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type { Graph, Source, SymbolNode, Edge, Diagnostic } from "@codeflow/contracts";
 
 export interface AnalyzerInput { source: Source; text?: string }
-export interface Facts { sources: Source[]; symbols: SymbolNode[]; boundaries: Graph["boundaries"]; edges: Edge[]; diagnostics: Diagnostic[] }
+export interface Facts { sources: Source[]; symbols: SymbolNode[]; boundaries: Graph["boundaries"]; controls:Graph["controls"]; edges: Edge[]; diagnostics: Diagnostic[] }
 const digest=(s:string)=>createHash("sha256").update(s).digest("hex");
 const virtual=(p:string)=>"/workspace/"+p;
-const version="ts-0.2";
+const version="ts-0.3";
 type Executable=ts.FunctionDeclaration|ts.FunctionExpression|ts.ArrowFunction|ts.MethodDeclaration|ts.ConstructorDeclaration|ts.GetAccessorDeclaration|ts.SetAccessorDeclaration;
 function executable(n:ts.Node):n is Executable {
   return ts.isFunctionDeclaration(n)||ts.isFunctionExpression(n)||ts.isArrowFunction(n)||ts.isMethodDeclaration(n)||ts.isConstructorDeclaration(n)||ts.isGetAccessorDeclaration(n)||ts.isSetAccessorDeclaration(n);
@@ -30,7 +31,7 @@ function label(n:ts.Node,sf:ts.SourceFile):string {
 }
 export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:ReadonlyMap<string,string>=new Map()):Facts {
   const files=inputs.filter(f=>f.source.language!=="python");
-  const result:Facts={sources:files.map(f=>({...f.source})),symbols:[],boundaries:[],edges:[],diagnostics:[]};
+  const result:Facts={sources:files.map(f=>({...f.source})),symbols:[],boundaries:[],controls:[],edges:[],diagnostics:[]};
   const usable=files.filter(f=>f.text!==undefined);
   const sourceMap=new Map(result.sources.map(f=>[virtual(f.relativePath),f]));
   const fs=new Map<string,string>();
@@ -304,6 +305,21 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
       ts.forEachChild(n,c=>calls(c,current));
     }
     ts.forEachChild(sf,n=>calls(n,module));
+  }
+  for(const [ast,owner] of nodeMap){
+    if(!executable(ast)||!ast.body||owner.attributes.declarationOnly===true)continue;
+    const sf=ast.getSourceFile(),source=sourceMap.get(sf.fileName)!;
+    if(source.parseStatus!=="parsed"){owner.attributes.cfgStatus="unavailable";continue;}
+    try{
+      const cfg=buildCFG(sf,owner,ast.body,source);
+      if(result.controls.length+cfg.controls.length>100000)throw new Error("CFG_LIMIT");
+      result.controls.push(...cfg.controls);result.edges.push(...cfg.edges);
+      owner.attributes.cfgStatus=cfg.incomplete?"partial":"complete";
+    }catch{
+      owner.attributes.cfgStatus="unavailable";
+      if(!result.diagnostics.some(d=>d.code==="CFG_LIMIT"&&d.fileId===source.fileId))
+        diagnostic("CFG_LIMIT","Control graph unavailable for one or more functions: complexity budget or unsupported AST",source);
+    }
   }
   return result;
 }

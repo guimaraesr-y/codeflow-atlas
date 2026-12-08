@@ -176,3 +176,97 @@ test("Python: colliding modules are not arbitrarily resolved",t=>{
   assert.ok(g.edges.some(e=>e.kind==="calls"&&e.resolution==="unresolved"));
   assert.ok(!g.edges.some(e=>e.kind==="calls"&&e.resolution==="resolved"));
 });
+
+test("CFG: short circuit, returns and finally preserve transfers in JS/TS/Python",t=>{
+  const p=temp(t);
+  const tsCode=[
+    "function f(a,b){",
+    "  try {",
+    "    if(a && b()) return 1;",
+    "    throw 2;",
+    "  } finally {",
+    "    cleanup();",
+    "  }",
+    "}",
+  ].join("\n");
+  const pyCode=[
+    "def f(a,b):",
+    "    try:",
+    "        if a and b(): return 1",
+    "        raise ValueError()",
+    "    finally:",
+    "        cleanup()",
+  ].join("\n");
+  writeFileSync(join(p,"a.ts"),tsCode);writeFileSync(join(p,"b.js"),tsCode);writeFileSync(join(p,"c.py"),pyCode);
+  const g=indexWorkspace(p);
+  assert.equal(g.snapshot.status,"complete",JSON.stringify(g.diagnostics));
+  for(const owner of g.symbols.filter(s=>s.name==="f")){
+    const nodes=g.controls.filter(n=>n.ownerSymbolId===owner.id), ids=new Set(nodes.map(n=>n.id));
+    const edges=g.edges.filter(e=>ids.has(e.fromId));
+    const byId=new Map(nodes.map(n=>[n.id,n]));
+    const entry=nodes.find(n=>n.kind==="entry")!, normal=nodes.find(n=>n.label==="Normal exit")!, exceptional=nodes.find(n=>n.label==="Exceptional exit")!;
+    const ret=nodes.find(n=>n.kind==="return")!, thr=nodes.find(n=>n.kind==="throw")!;
+    assert.ok(entry&&normal&&exceptional&&ret&&thr);
+    assert.equal(owner.attributes.cfgStatus,"complete");
+    const successors=(id:string,kind?:string)=>edges.filter(e=>e.fromId===id&&(!kind||e.kind===kind)).map(e=>byId.get(e.toId)!);
+    const branches=nodes.filter(n=>n.kind==="branch");
+    assert.equal(branches.length,2);
+    assert.ok(branches.some(n=>successors(n.id,"control_true").some(v=>v.kind==="branch")));
+    const afterRet=successors(ret.id,"control_next");
+    const afterThrow=successors(thr.id,"control_exception");
+    assert.equal(afterRet.length,1);assert.equal(afterThrow.length,1);
+    assert.equal(afterRet[0]?.kind,"call");assert.equal(afterThrow[0]?.kind,"call");
+    assert.notEqual(afterRet[0]?.id,afterThrow[0]?.id);
+    assert.equal(successors(afterRet[0]!.id,"control_next")[0]?.id,normal.id);
+    assert.equal(successors(afterThrow[0]!.id,"control_next")[0]?.id,exceptional.id);
+    assert.ok(edges.every(e=>e.evidence[0]?.fileId===owner.fileId));
+  }
+});
+test("CFG: Python loop else, continue and break route differently",t=>{
+  const p=temp(t);writeFileSync(join(p,"a.py"),[
+    "def f(items):","    for x in items:","        if x: break","        continue",
+    "    else:","        exhausted()","    after()",
+  ].join("\n"));
+  const g=indexWorkspace(p);const f=g.symbols.find(s=>s.name==="f")!;
+  const nodes=g.controls.filter(n=>n.ownerSymbolId===f.id);
+  const byId=new Map(nodes.map(n=>[n.id,n]));
+  const next=(id:string,kind:string)=>g.edges.filter(e=>e.fromId===id&&e.kind===kind).map(e=>byId.get(e.toId)!);
+  const loop=nodes.find(n=>n.kind==="loop")!,brk=nodes.find(n=>n.label==="Break")!,cont=nodes.find(n=>n.label==="Continue")!;
+  assert.equal(next(brk.id,"control_next")[0]?.span?.start.line,7);
+  assert.equal(next(cont.id,"control_next")[0]?.id,loop.id);
+  assert.equal(next(loop.id,"control_false")[0]?.span?.start.line,6);
+});
+test("CFG: switch fallthrough, finally override and unsupported constructs",t=>{
+  const p=temp(t);writeFileSync(join(p,"a.ts"),[
+    "function f(x){ switch(x){ case 1: a(); case 2: b(); break; default: c(); } d(); }",
+    "function override(){ try { return 1; } finally { return 2; } }",
+    "function unknown(){ outer: while(true){break outer;} }",
+    "function nested(){ call(a && b()); }",
+  ].join("\n"));
+  const g=indexWorkspace(p);
+  const sym=(name:string)=>g.symbols.find(s=>s.name===name)!;
+  const nodes=g.controls.filter(n=>n.ownerSymbolId===sym("f").id);
+  const byId=new Map(nodes.map(n=>[n.id,n]));
+  const calls=nodes.filter(n=>n.kind==="call").sort((a,b)=>a.span!.start.column-b.span!.start.column);
+  const next=(id:string)=>g.edges.filter(e=>e.fromId===id&&e.kind==="control_next").map(e=>byId.get(e.toId)!);
+  assert.equal(calls.length,4);
+  assert.equal(next(calls[0]!.id)[0]?.id,calls[1]?.id);
+  assert.equal(next(calls[1]!.id)[0]?.label,"Break");
+  assert.equal(sym("unknown").attributes.cfgStatus,"partial");
+  assert.ok(g.controls.some(n=>n.ownerSymbolId===sym("unknown").id&&n.kind==="unsupported"));
+  assert.equal(sym("nested").attributes.cfgStatus,"partial");
+  const override=g.controls.filter(n=>n.ownerSymbolId===sym("override").id);
+  const initial=override.filter(n=>n.kind==="return").sort((a,b)=>a.span!.start.column-b.span!.start.column)[0]!;
+  const target=g.edges.find(e=>e.fromId===initial.id&&e.kind==="control_next")!;
+  assert.notEqual(override.find(n=>n.id===target.toId)?.kind,"exit");
+});
+test("CFG: per-function limit retains symbol and other functions",t=>{
+  const p=temp(t);writeFileSync(join(p,"a.ts"),"function huge(){"+ "f();".repeat(2100)+"} function small(){return 1;}");
+  const g=indexWorkspace(p);
+  const huge=g.symbols.find(s=>s.name==="huge")!,small=g.symbols.find(s=>s.name==="small")!;
+  assert.equal(huge.attributes.cfgStatus,"unavailable");
+  assert.equal(small.attributes.cfgStatus,"complete");
+  assert.ok(!g.controls.some(n=>n.ownerSymbolId===huge.id));
+  assert.ok(g.controls.some(n=>n.ownerSymbolId===small.id));
+  assert.ok(g.diagnostics.some(d=>d.code==="CFG_LIMIT"));
+});

@@ -10,7 +10,7 @@ import symtable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-VERSION = "py-0.1"
+VERSION = "py-0.2"
 MAX_INPUT = 128 * 1024 * 1024
 MAX_NODES = 1_000_000
 MAX_FILE_NODES = 100_000
@@ -557,6 +557,181 @@ class Resolver:
             self.walk(part, scope)
 
 
+
+def build_cfg(file, scope):
+    """Local control graph, with separate finally continuations."""
+    owner = scope.symbol
+    nodes, edges = [], []
+    incomplete = False
+
+    def node(kind, label, source=None):
+        if len(nodes) >= 2000:
+            raise ValueError("CFG_LIMIT")
+        key = "cfg:py:" + digest(owner["id"], len(nodes))
+        nodes.append({"id": key, "ownerSymbolId": owner["id"], "kind": kind,
+                      "span": file.span(source) if source is not None else None, "label": label})
+        return key
+
+    def edge(a, b, kind, source, inferred=False):
+        if len(edges) >= 8000:
+            raise ValueError("CFG_LIMIT")
+        edges.append({"id": "cfg-edge:py:" + digest(owner["id"], len(edges)),
+                      "fromId": a, "toId": b, "kind": kind,
+                      "resolution": "inferred" if inferred else "resolved", "attributes": {},
+                      "evidence": [{"fileId": file.source["fileId"], "sourceHash": file.source["contentHash"],
+                                    "span": file.span(source), "ruleId": "A-16", "adapterVersion": "py-cfg-0.1",
+                                    "rationale": "Possible control transfer" if inferred else "Syntactic control transfer"}]})
+
+    entry, exit_, error = node("entry", "Entry"), node("exit", "Normal exit"), node("exit", "Exceptional exit")
+
+    def atomic(n, next_, d, kind="statement", label=None, may_throw=True):
+        key = node(kind, label or type(n).__name__, n)
+        edge(key, next_, "control_next", n)
+        if may_throw:
+            edge(key, d["err"], "control_exception", n, True)
+        return key
+
+    def condition(n, yes, no, d):
+        nonlocal incomplete
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
+            return condition(n.operand, no, yes, d)
+        if isinstance(n, ast.BoolOp):
+            start = condition(n.values[-1], yes, no, d)
+            for val in reversed(n.values[:-1]):
+                start = condition(val, start if isinstance(n.op, ast.And) else yes,
+                                  no if isinstance(n.op, ast.And) else start, d)
+            return start
+        if isinstance(n, ast.IfExp):
+            return condition(n.test, condition(n.body, yes, no, d), condition(n.orelse, yes, no, d), d)
+        if any(isinstance(x, (ast.BoolOp, ast.IfExp, ast.Yield, ast.YieldFrom, *COMPREHENSIONS))
+               for x in ast.walk(n)):
+            incomplete = True
+        key = node("branch", "Condition", n)
+        edge(key, yes, "control_true", n)
+        edge(key, no, "control_false", n)
+        edge(key, d["err"], "control_exception", n, True)
+        return key
+
+    def expr(n, next_, d):
+        nonlocal incomplete
+        if isinstance(n, ast.IfExp):
+            return condition(n.test, expr(n.body, next_, d), expr(n.orelse, next_, d), d)
+        if isinstance(n, ast.BoolOp):
+            start = expr(n.values[-1], next_, d)
+            for val in reversed(n.values[:-1]):
+                start = condition(val, start if isinstance(n.op, ast.And) else next_,
+                                  next_ if isinstance(n.op, ast.And) else start, d)
+            return start
+        if any(isinstance(x, (ast.BoolOp, ast.IfExp, ast.Yield, ast.YieldFrom, *COMPREHENSIONS))
+               for x in ast.walk(n)):
+            incomplete = True
+        call = isinstance(n, (ast.Call, ast.Await))
+        return atomic(n, next_, d, "call" if call else "statement", "Evaluate call / await" if call else "Evaluate expression")
+
+    def sequence(stmts, next_, d):
+        for n in reversed(stmts):
+            next_ = stmt(n, next_, d)
+        return next_
+
+    def unsupported(n, next_, d):
+        nonlocal incomplete
+        incomplete = True
+        key = node("unsupported", "Unsupported: " + type(n).__name__, n)
+        for target in dict.fromkeys([next_, *d.values()]):
+            edge(key, target, "control_exception" if target == d["err"] else "control_next", n, True)
+        return key
+
+    def stmt(n, next_, d):
+        if isinstance(n, ast.If):
+            return condition(n.test, sequence(n.body, next_, d), sequence(n.orelse, next_, d), d)
+        if isinstance(n, ast.Return):
+            key = node("return", "Return", n)
+            edge(key, d["ret"], "control_next", n)
+            return expr(n.value, key, d) if n.value is not None else key
+        if isinstance(n, ast.Raise):
+            key = node("throw", "Raise", n)
+            edge(key, d["err"], "control_exception", n)
+            start = expr(n.cause, key, d) if n.cause is not None else key
+            return expr(n.exc, start, d) if n.exc is not None else start
+        if isinstance(n, (ast.Break, ast.Continue)):
+            dest = d.get("brk" if isinstance(n, ast.Break) else "cont")
+            return atomic(n, dest, d, label=type(n).__name__, may_throw=False) if dest else unsupported(n, next_, d)
+        if isinstance(n, (ast.While, ast.For, ast.AsyncFor)):
+            loop = node("loop", "Loop head", n)
+            inner = dict(d, brk=next_, cont=loop)
+            exhausted = sequence(n.orelse, next_, d)
+            body = sequence(n.body, loop, inner)
+            if isinstance(n, ast.While):
+                edge(loop, condition(n.test, body, exhausted, d), "control_next", n)
+                return loop
+            bind = atomic(n.target, body, d, label="Bind iteration target")
+            edge(loop, bind, "control_true", n)
+            edge(loop, exhausted, "control_false", n)
+            edge(loop, d["err"], "control_exception", n, True)
+            return expr(n.iter, loop, d)
+        if isinstance(n, ast.Try):
+            cache = {}
+            def fin(target):
+                if not n.finalbody:
+                    return target
+                if target not in cache:
+                    cache[target] = sequence(n.finalbody, target, d)
+                return cache[target]
+            after = fin(next_)
+            inner = {k: fin(v) for k, v in d.items()}
+            handler = inner["err"]
+            for h in reversed(n.handlers):
+                start = sequence(h.body, after, inner)
+                if h.type is None:
+                    handler = start
+                else:
+                    key = node("branch", "Exception matches", h.type)
+                    edge(key, start, "control_true", h.type, True)
+                    edge(key, handler, "control_false", h.type, True)
+                    edge(key, inner["err"], "control_exception", h.type, True)
+                    handler = key
+            normal = sequence(n.orelse, after, inner)
+            return sequence(n.body, normal, dict(inner, err=handler))
+        if isinstance(n, ast.Match):
+            select = next_
+            for case in reversed(n.cases):
+                body = sequence(case.body, next_, d)
+                matched = condition(case.guard, body, select, d) if case.guard is not None else body
+                key = node("branch", "Pattern matches", case.pattern)
+                edge(key, matched, "control_true", case.pattern, True)
+                if not (isinstance(case.pattern, ast.MatchAs) and case.pattern.pattern is None):
+                    edge(key, select, "control_false", case.pattern, True)
+                edge(key, d["err"], "control_exception", case.pattern, True)
+                select = key
+            return expr(n.subject, select, d)
+        if isinstance(n, ast.Expr):
+            return expr(n.value, next_, d)
+        if isinstance(n, (ast.Assign, ast.AnnAssign)):
+            binding = atomic(n, next_, d, label="Bind target")
+            return expr(n.value, binding, d) if n.value is not None else binding
+        if isinstance(n, (ast.Pass, ast.Global, ast.Nonlocal)):
+            return next_
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom,
+                          ast.AugAssign, ast.Delete, ast.Assert)):
+            if isinstance(n, ast.Assert):
+                failure = node("throw", "Assertion failure", n)
+                edge(failure, d["err"], "control_exception", n)
+                fail_start = expr(n.msg, failure, d) if n.msg is not None else failure
+                # Assertions may be disabled by runtime optimization.
+                key = node("branch", "Assertion enabled", n)
+                edge(key, condition(n.test, next_, fail_start, d), "control_true", n, True)
+                edge(key, next_, "control_false", n, True)
+                return key
+            return atomic(n, next_, d)
+        return unsupported(n, next_, d)
+
+    dest = {"ret": exit_, "err": error}
+    body = scope.node.body
+    start = expr(body, exit_, dest) if isinstance(scope.node, ast.Lambda) else sequence(body, exit_, dest)
+    edge(entry, start, "control_next", scope.node)
+    return nodes, edges, incomplete
+
+
 def analyze(inputs):
     sources, files, diagnostics = [], [], []
     total_nodes = 0
@@ -600,11 +775,31 @@ def analyze(inputs):
             file.source["parseStatus"] = "partial"
             diagnostics.append({"severity": "warning", "code": "PY_RESOLUTION_PARTIAL",
                                 "fileId": file.source["fileId"], "message": "Python resolution incomplete; declaration facts retained", "recoverable": True})
+    controls, control_edges = [], []
+    for file in files:
+        for scope in file.scopes.values():
+            if not isinstance(scope.node, FUNCTIONS):
+                continue
+            if file.source["parseStatus"] != "parsed":
+                scope.symbol["attributes"]["cfgStatus"] = "unavailable"
+                continue
+            try:
+                nodes, edges_, partial = build_cfg(file, scope)
+                if len(controls) + len(nodes) > 100000:
+                    raise ValueError("CFG_LIMIT")
+                controls.extend(nodes)
+                control_edges.extend(edges_)
+                scope.symbol["attributes"]["cfgStatus"] = "partial" if partial else "complete"
+            except (ValueError, RecursionError, UnicodeError):
+                scope.symbol["attributes"]["cfgStatus"] = "unavailable"
+                if not any(d["code"] == "CFG_LIMIT" and d.get("fileId") == file.source["fileId"] for d in diagnostics):
+                    diagnostics.append({"severity":"warning","code":"CFG_LIMIT","fileId":file.source["fileId"],
+                                        "message":"Control graph unavailable: complexity budget or unsupported AST","recoverable":True})
     # Deduplicate edges emitted by structurally equivalent declarations at the same source site.
     edges = {e["id"]: e for f in files for e in f.edges}
     return {"sources": sources, "symbols": [s for f in files for s in f.symbols],
             "boundaries": [b for f in files for b in f.boundaries.values()],
-            "edges": list(edges.values()), "diagnostics": diagnostics}
+            "controls": controls, "edges": list(edges.values()) + control_edges, "diagnostics": diagnostics}
 
 
 def main():

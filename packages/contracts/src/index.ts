@@ -96,13 +96,28 @@ export const Graph = z.strictObject({
     }
     for (const member of chain) visited.add(member);
   }
-  for (const n of g.controls) if (!symbols.has(n.ownerSymbolId)) fail("Missing CFG owner: " + n.id);
+  const cfgCounts=new Map<string,{entry:number;exit:number}>();
+  for(const n of g.controls){
+    if(!symbols.has(n.ownerSymbolId))fail("Missing CFG owner: "+n.id);
+    const c=cfgCounts.get(n.ownerSymbolId)??{entry:0,exit:0};
+    if(n.kind==="entry")c.entry++;
+    if(n.kind==="exit")c.exit++;
+    cfgCounts.set(n.ownerSymbolId,c);
+  }
+  for(const [owner,c] of cfgCounts)if(c.entry!==1||c.exit<1)fail("CFG requires one entry and at least one exit: "+owner);
   for (const e of g.edges) {
     if (!nodes.has(e.fromId) || !nodes.has(e.toId)) fail("Missing edge endpoint: " + e.id);
     for (const v of e.evidence) if (sources.get(v.fileId)?.contentHash !== v.sourceHash) fail("Evidence source mismatch: " + e.id);
     if (e.kind.startsWith("control_")) {
       const a = controls.get(e.fromId), b = controls.get(e.toId);
       if (!a || !b || a.ownerSymbolId !== b.ownerSymbolId) fail("Invalid control edge: " + e.id);
+      else{
+        if(a.kind==="exit"||b.kind==="entry")fail("Invalid CFG entry/exit direction: "+e.id);
+        const owner=symbols.get(a.ownerSymbolId);
+        if(e.evidence.some(v=>v.fileId!==owner?.fileId))fail("CFG evidence outside owner file: "+e.id);
+      }
+    }else if(controls.has(e.fromId)||controls.has(e.toId)){
+      fail("Non-control edge references CFG node: "+e.id);
     }
   }
   for (const d of g.diagnostics) if (d.fileId !== undefined && !sources.has(d.fileId)) fail("Missing diagnostic source");
