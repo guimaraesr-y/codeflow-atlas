@@ -1,6 +1,6 @@
 # 08 — Roadmap e autorização
 
-**IMPLEMENTATION_APPROVED.** Aprovação explícita registrada em 2026-12-08. Ciclo 1 concluído e mergeado no PR #1 (d0fd35e), CI Windows/Linux verde. Ciclo 2 em execução, subdividido em 2a (discovery + índice estático inicial, recorte submetido a CI) e 2b (resolução avançada, configurações, oracle ampliado). Veja docs/10-static-index-preview.md.
+**IMPLEMENTATION_APPROVED.** Aprovação explícita registrada em 2026-12-08. Ciclo 1 concluído e mergeado no PR #1 (d0fd35e), CI Windows/Linux verde. Ciclo 2a concluído (PR #2, 5907b45). Ciclo 2b entrega resolução por projeto, pacote workspace explícito, herança, referências, grupos de candidatos e worker isolado; lacunas registradas para hardening. Veja docs/10-static-index-preview.md e docs/11-project-resolution.md.
 
 | Ciclo | Entrega | Gate |
 | --- | --- | --- |

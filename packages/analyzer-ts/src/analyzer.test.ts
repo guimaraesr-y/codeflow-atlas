@@ -57,3 +57,130 @@ test("destructuring writes and direct eval never create certain runtime bindings
   const b=analyzeTypeScript([src("a.ts","function f(){} eval('f = () => {}'); f();")]);
   assert.equal(b.edges.filter(e=>e.kind==="calls"&&e.resolution==="resolved").length,0);
 });
+
+test("nested projects, inherited paths, references and distinct aliases",()=>{
+  const g=analyzeTypeScript([
+    src("apps/a/src/main.ts","import {save} from '@local/service'; export function startA(){ save(); }"),
+    src("apps/a/src/service.ts","export function save(){}"),
+    src("apps/b/src/main.ts","import {save} from '@local/service'; export function startB(){ save(); }"),
+    src("apps/b/src/service.ts","export function save(){}"),
+    src("apps/a/outside.ts","export function outside(){}"),
+  ],new Map([
+    ["tsconfig.json",JSON.stringify({files:[],references:[{path:"./apps/a/tsconfig.build.json"},{path:"./apps/b"}]})],
+    ["apps/a/tsconfig.base.json",JSON.stringify({compilerOptions:{baseUrl:".",paths:{"@local/*":["src/*"]}}})],
+    ["apps/a/tsconfig.build.json",JSON.stringify({extends:"./tsconfig.base.json",include:["src/**/*.ts"]})],
+    ["apps/b/tsconfig.json",JSON.stringify({compilerOptions:{baseUrl:".",paths:{"@local/*":["src/*"]}},include:["src/**/*.ts"]})],
+  ]));
+  for(const app of ["a","b"]){
+    const start=g.symbols.find(s=>s.name==="start"+app.toUpperCase());
+    const save=g.symbols.find(s=>s.name==="save"&&s.fileId==="f:apps/"+app+"/src/service.ts");
+    assert.ok(start&&save);
+    assert.ok(g.edges.some(e=>e.kind==="calls"&&e.fromId===start.id&&e.toId===save.id&&e.resolution==="resolved"),app);
+  }
+  assert.ok(g.diagnostics.some(d=>d.code==="CONFIG_UNASSIGNED"));
+  assert.equal(g.edges.filter(e=>e.kind==="calls").length,2);
+});
+test("declared workspace dependencies respect exports and condition mode",()=>{
+  const g=analyzeTypeScript([
+    src("apps/web/main.mts","import {publicFn} from '@acme/lib'; import {hidden} from '@acme/lib/private'; publicFn(); hidden();"),
+    src("packages/lib/src/public.ts","export function publicFn(){}"),
+    src("packages/lib/src/private.ts","export function hidden(){}"),
+    src("packages/lib/src/cjs.cts","export function publicFn(){}"),
+  ],new Map([
+    ["apps/web/package.json",JSON.stringify({name:"web",type:"module",dependencies:{"@acme/lib":"workspace:*"}})],
+    ["packages/lib/package.json",JSON.stringify({name:"@acme/lib",type:"module",exports:{".":{import:"./src/public.ts",require:"./src/cjs.cts"}}})],
+  ]));
+  const target=g.symbols.find(s=>s.name==="publicFn"&&s.fileId==="f:packages/lib/src/public.ts");assert.ok(target);
+  assert.ok(g.edges.some(e=>e.kind==="calls"&&e.toId===target.id&&e.resolution==="resolved"));
+  assert.ok(g.edges.some(e=>e.kind==="imports"&&e.resolution==="unresolved"));
+  const hidden=g.symbols.find(s=>s.name==="hidden");assert.ok(hidden);
+  assert.ok(!g.edges.some(e=>e.kind==="calls"&&e.toId===hidden.id));
+});
+test("heritage and callback references are distinct from calls",()=>{
+  const g=analyzeTypeScript([src("a.ts","interface I { m():void }; class Base{}; class Child extends Base implements I { m(){} }; function cb(){}; function consume(f:()=>void){}; function run(){ consume(cb); }")]);
+  const sym=(name:string)=>g.symbols.find(s=>s.name===name)?.id;
+  assert.ok(g.edges.some(e=>e.kind==="extends"&&e.fromId===sym("Child")&&e.toId===sym("Base")));
+  assert.ok(g.edges.some(e=>e.kind==="implements"&&e.fromId===sym("Child")&&e.toId===sym("I")));
+  assert.ok(g.edges.some(e=>e.kind==="callback_candidate"&&e.toId===sym("cb")&&e.resolution==="inferred"));
+  assert.ok(!g.edges.some(e=>e.kind==="calls"&&e.toId===sym("cb")));
+});
+
+test("union method dispatch preserves candidate group and never asserts runtime target",()=>{
+  const g=analyzeTypeScript([src("a.ts","class A { m(){} } class B { m(){} } function run(x:A|B){ x.m(); }")]);
+  const call=g.edges.filter(e=>e.kind==="calls");
+  assert.equal(call.length,2);
+  assert.ok(call.every(e=>e.resolution==="ambiguous"&&e.candidateGroupId===call[0]?.candidateGroupId));
+  assert.equal(new Set(call.map(e=>e.toId)).size,2);
+});
+test("same-named npm dependency is not assumed to be a workspace package",()=>{
+  const g=analyzeTypeScript([src("app/main.ts","import {f} from 'lib'; f();"),src("packages/lib/index.ts","export function f(){}")],
+    new Map([["app/package.json",JSON.stringify({dependencies:{lib:"1.0.0"}})],["packages/lib/package.json",JSON.stringify({name:"lib",main:"index.ts"})]]));
+  assert.ok(!g.edges.some(e=>e.kind==="calls"&&e.resolution==="resolved"));
+});
+test("type-only callable import cannot establish a runtime call",()=>{
+  const g=analyzeTypeScript([src("a.ts","export function f(){}"),src("b.ts","import type {f} from './a.js'; f();")]);
+  assert.ok(!g.edges.some(e=>e.kind==="calls"&&e.resolution==="resolved"));
+});
+
+test("oracle: 260 annotated call sites per language; resolved precision and recall",()=>{
+  for(const language of ["typescript","javascript"] as const){
+    const ext=language==="typescript"?"ts":"js";
+    const inputs:AnalyzerInput[]=[];
+    type Expect={fileId:string;line:number;target?:string;targetFile?:string};
+    const expected:Expect[]=[];
+    for(let i=0;i<20;i++){
+      const prefix="case"+i+"/", lib=prefix+"lib."+ext, barrel=prefix+"barrel."+ext, file=prefix+"main."+ext;
+      inputs.push(src(lib,"export function save(){}; export function other(){}",language));
+      inputs.push(src(barrel,"export { save as store, other } from './lib.js';",language));
+      const lines=[
+        "import {store,other} from './barrel.js';",
+        "import {external} from 'uninstalled-package';",
+        "function inner(){ }",
+        "function rec(){ rec(); }",
+        "function run(unknown){",
+        "  store();",
+        "  other();",
+        "  inner();",
+        "  const alias=store;",
+        "  alias();",
+        "  store();",
+        "  function local(){ }",
+        "  local();",
+        "  { function store(){ } store(); }",
+        "  const arrow=()=>{};",
+        "  arrow();",
+        "  unknown();",
+        "  external();",
+        "  let mutable=inner; mutable=other; mutable();",
+        "  const obj={m(){}}; obj.m();",
+        "}",
+      ];
+      inputs.push(src(file,lines.join("\n"),language));
+      const e=(line:number,target?:string,targetFile?:string)=>expected.push({fileId:"f:"+file,line,...(target?{target,targetFile:"f:"+(targetFile??file)}:{})});
+      e(4,"rec");e(6,"save",lib);e(7,"other",lib);e(8,"inner");e(10,"save",lib);e(11,"save",lib);
+      e(13,"local");e(14,"store");e(16,"arrow");e(17);e(18);e(19);e(20);
+    }
+    const g=analyzeTypeScript(inputs);
+    const symbols=new Map(g.symbols.map(s=>[s.id,s]));
+    const observed=new Map<string,EdgeLike[]>();
+    type EdgeLike={toId:string};
+    for(const edge of g.edges.filter(e=>e.kind==="calls"&&e.resolution==="resolved")){
+      const ev=edge.evidence[0]!;const key=ev.fileId+":"+ev.span.start.line;
+      const list=observed.get(key)??[];list.push(edge);observed.set(key,list);
+    }
+    let tp=0,fp=0,fn=0;
+    for(const item of expected){
+      const key=item.fileId+":"+item.line;const edges=observed.get(key)??[];
+      const correct=edges.filter(e=>symbols.get(e.toId)?.name===item.target&&symbols.get(e.toId)?.fileId===item.targetFile).length;
+      if(item.target&&correct===1)tp++;
+      else if(item.target)fn++;
+      fp+=edges.length-correct;
+      observed.delete(key);
+    }
+    for(const list of observed.values())fp+=list.length;
+    const precision=tp/(tp+fp),recall=tp/(tp+fn);
+    console.log(language+" oracle: sites="+expected.length+" tp="+tp+" fp="+fp+" fn="+fn+" precision="+precision+" recall="+recall);
+    assert.equal(expected.length,260);assert.ok(precision>=0.98);assert.ok(recall>=0.9);
+    assert.equal(fp,0);
+  }
+});

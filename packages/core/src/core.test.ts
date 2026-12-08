@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { discover,indexWorkspace } from "./index.js";
+import { runStaticWorker, WorkerFailure } from "./worker-runner.js";
 function temp(t:TestContext) {
   const p=mkdtempSync(join(tmpdir(),"codeflow-test-"));t.after(()=>rmSync(p,{recursive:true,force:true}));return p;
 }
@@ -52,4 +53,14 @@ test("target top-level code is never executed",t=>{
   const g=indexWorkspace(p);
   assert.equal(g.snapshot.status,"complete");
   assert.equal(existsSync(sentinel),false);
+});
+
+test("static worker validates protocol and applies timeout/input budgets",t=>{
+  const p=temp(t);
+  writeFileSync(join(p,"f.ts"),"export function f(){}");
+  const d=discover(p);
+  const result=runStaticWorker(d.files,d.configs);
+  assert.ok(result.symbols.some(s=>s.name==="f"));
+  assert.throws(()=>runStaticWorker(d.files,d.configs,{maxInputBytes:10}),(err:unknown)=>err instanceof WorkerFailure&&err.code==="WORKER_INPUT_LIMIT");
+  assert.throws(()=>runStaticWorker(d.files,d.configs,{timeoutMs:1}),(err:unknown)=>err instanceof WorkerFailure&&err.code==="WORKER_TIMEOUT");
 });
