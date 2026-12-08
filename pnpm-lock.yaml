@@ -29,6 +29,9 @@ importers:
       '@codeflow/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@codeflow/query':
+        specifier: workspace:*
+        version: link:../../packages/query
 
   packages/analyzer-ts:
     dependencies:
@@ -56,6 +59,12 @@ importers:
       ignore:
         specifier: 7.0.17
         version: 7.0.17
+
+  packages/query:
+    dependencies:
+      '@codeflow/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
 packages:
 

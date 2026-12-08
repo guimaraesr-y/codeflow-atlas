@@ -58,6 +58,7 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 | [11 — Resolução por projeto](docs/11-project-resolution.md) | Monorepo, evidências, oracle e worker |
 | [12 — Análise Python](docs/12-python-analysis.md) | Escopos, imports, métodos, limitações e oracle |
 | [13 — Fluxo de controle](docs/13-control-flow.md) | CFG, ramificações, limites e testes |
+| [14 — Consultas do grafo](docs/14-graph-query.md) | Busca, vizinhança, caminhos, CFG e agrupamento |
 | [AGENTS.md](AGENTS.md) | Contrato dos agentes |
 
 ## Princípios
@@ -79,4 +80,4 @@ node apps/cli/dist/main.js index fixtures/mixed
 node apps/cli/dist/main.js index fixtures/mixed --json
 ```
 
-O comando index produz um resumo; --json retorna o grafo em memória, sem persistência. Exit 4 representa resultado parcial (por exemplo, arquivo inválido ou runtime Python indisponível). O JSON contém nomes e localizações potencialmente sensíveis. Veja [cobertura experimental](docs/10-static-index-preview.md). Licença e distribuição pública ainda não definidas.
+O comando index produz um resumo; --json retorna o grafo em memória, sem persistência. Use search para localizar símbolos e flow/path/cfg para explorar resultados, conforme [consultas do grafo](docs/14-graph-query.md). Exit 4 representa resultado parcial (por exemplo, arquivo inválido ou runtime Python indisponível). O JSON contém nomes e localizações potencialmente sensíveis. Veja [cobertura experimental](docs/10-static-index-preview.md). Licença e distribuição pública ainda não definidas.
