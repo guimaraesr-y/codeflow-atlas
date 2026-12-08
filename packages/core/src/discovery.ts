@@ -22,7 +22,7 @@ function language(name: string): Source["language"] | undefined {
   if (/\.(js|jsx|mjs|cjs)$/.test(name)) return "javascript";
   if (/\.py$/.test(name)) return "python";
 }
-const isConfig = (name: string) => name === "package.json" || name === "tsconfig.json" || name === "jsconfig.json" || /^tsconfig\..+\.json$/.test(name);
+const isConfig = (name: string) => name === "codeflow.config.json" || name === "package.json" || name === "tsconfig.json" || name === "jsconfig.json" || /^tsconfig\..+\.json$/.test(name);
 const within = (root: string, path: string) => {
   const rel=relative(root,path);
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".."+sep));

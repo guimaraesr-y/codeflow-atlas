@@ -348,3 +348,64 @@ test("Python framework negatives: local shadow modules, reassignment, conditiona
   const g=indexWorkspace(p);
   assert.equal(g.symbols.filter(s=>s.kind==="entry").length,0);
 });
+
+test("HTTP cross-language exact contract: configured origin and service root, both directions",t=>{
+  const p=temp(t);
+  mkdirSync(join(p,"front"));mkdirSync(join(p,"back"));mkdirSync(join(p,"other"));
+  writeFileSync(join(p,"front","app.ts"),[
+    "import express from 'express'; const app=express();",
+    "app.get('/ping',()=>{});",
+    "export function send(){return fetch('https://api.example.test/orders',{method:'POST'});}",
+    "export function unrelated(){return fetch('https://wrong.example.test/orders',{method:'POST'});}",
+  ].join("\n"));
+  writeFileSync(join(p,"back","api.py"),[
+    "from fastapi import FastAPI",
+    "import requests as req",
+    "app=FastAPI()",
+    "@app.post('/orders')",
+    "def order(): pass",
+    "def ping(): return req.get('http://frontend.test/ping')",
+  ].join("\n"));
+  writeFileSync(join(p,"other","api.py"),"from fastapi import FastAPI\napp=FastAPI()\n@app.post('/orders')\ndef wrong(): pass");
+  const noConfig=indexWorkspace(p);
+  const ids=new Set(noConfig.symbols.map(s=>s.id));
+  assert.equal(noConfig.edges.filter(e=>e.kind==="http_candidate"&&ids.has(e.toId)).length,0);
+  writeFileSync(join(p,"codeflow.config.json"),JSON.stringify({services:[
+    {origin:"https://api.example.test",root:"back"},{origin:"http://frontend.test",root:"front"},
+  ]}));
+  const g=indexWorkspace(p);assert.equal(g.snapshot.status,"complete",JSON.stringify(g.diagnostics));
+  const symbols=new Map(g.symbols.map(s=>[s.id,s]));
+  const links=g.edges.filter(e=>e.kind==="http_candidate"&&symbols.has(e.toId));
+  assert.equal(links.length,2);
+  assert.ok(links.every(e=>e.resolution==="inferred"&&e.evidence.length===2));
+  assert.ok(links.some(e=>symbols.get(e.fromId)?.name==="send"&&symbols.get(e.toId)?.name==="POST /orders"));
+  assert.ok(links.some(e=>symbols.get(e.fromId)?.name==="ping"&&symbols.get(e.toId)?.name==="GET /ping"));
+  assert.ok(!links.some(e=>symbols.get(e.fromId)?.name==="unrelated"));
+  const back=g.sources.find(s=>s.relativePath==="back/api.py")!;
+  assert.ok(links.some(e=>symbols.get(e.toId)?.fileId===back.fileId));
+});
+test("HTTP ambiguity, exact path, shadowed clients and unsupported contracts",t=>{
+  const p=temp(t);
+  writeFileSync(join(p,"client.ts"),[
+    "export function a(){fetch('http://api.test/x');}",
+    "export function b(){fetch('http://api.test/x/');}",
+    "export function c(fetch:any){fetch('http://api.test/x');}",
+    "export function d(){fetch('http://api.test/x',{...opts});}",
+    "export function e(){fetch('http://api.test/x?token=secret');}",
+    "export function f(){fetch('http://api.test/x',{method:'POST'});}",
+  ].join("\n"));
+  writeFileSync(join(p,"a.py"),"from flask import Flask\napp=Flask(__name__)\n@app.get('/x')\ndef first(): pass");
+  writeFileSync(join(p,"b.py"),"from fastapi import FastAPI\napp=FastAPI()\n@app.get('/x')\ndef second(): pass");
+  writeFileSync(join(p,"codeflow.config.json"),JSON.stringify({services:[{origin:"http://api.test",root:"."}]}));
+  const g=indexWorkspace(p),symbols=new Map(g.symbols.map(s=>[s.id,s]));
+  const links=g.edges.filter(e=>e.kind==="http_candidate"&&symbols.has(e.toId));
+  assert.equal(links.length,2);
+  assert.ok(links.every(e=>e.resolution==="ambiguous"&&symbols.get(e.fromId)?.name==="a"));
+  assert.equal(new Set(links.map(e=>e.candidateGroupId)).size,1);
+  assert.ok(!g.boundaries.filter(b=>b.kind==="http").some(b=>JSON.stringify(b).includes("secret")));
+  writeFileSync(join(p,"codeflow.config.json"),JSON.stringify({services:[{origin:"http://api.test",root:"../escape"}]}));
+  const bad=indexWorkspace(p);
+  assert.equal(bad.snapshot.status,"partial");
+  assert.ok(bad.diagnostics.some(d=>d.code==="INTEGRATION_CONFIG_INVALID"));
+  assert.equal(bad.edges.filter(e=>e.kind==="http_candidate"&&symbols.has(e.toId)).length,0);
+});

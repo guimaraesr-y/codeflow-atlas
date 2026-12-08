@@ -3,10 +3,11 @@ import type {Facts} from "@codeflow/analyzer-ts";
 import {runStaticWorker,runPythonWorker,WorkerFailure} from "./worker-runner.js";
 import {discover,sha,type Limits,type InputFile,type Discovery} from "./discovery.js";
 import {findPython} from "./python-runtime.js";
+import {linkHTTP} from "./integrations.js";
 export {discover} from "./discovery.js";
 export {findPython} from "./python-runtime.js";
 
-const version="index-0.7";
+const version="index-0.8";
 type Partition="ts"|"python";
 export interface SnapshotCache {
   rootKey:string;
@@ -72,10 +73,12 @@ function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:SnapshotCache,
   const coverage={eligible:sources.length,parsed:0,partial:0,failed:0,skipped:0};
   for(const s of sources)coverage[s.parseStatus]++;
   const manifestHash=sha(JSON.stringify(sources.map(s=>[s.relativePath,s.contentHash])));
-  const partial=d.partial||coverage.failed>0||coverage.partial>0||coverage.skipped>0||facts.diagnostics.length>0||python.diagnostics.length>0;
+  const links=linkHTTP({sources,symbols:[...facts.symbols,...python.symbols],boundaries:[...facts.boundaries,...python.boundaries],edges:[...facts.edges,...python.edges]},d.configs.get("codeflow.config.json"));
+  diagnostics.push(...links.diagnostics);
+  const partial=links.diagnostics.length>0||d.partial||coverage.failed>0||coverage.partial>0||coverage.skipped>0||facts.diagnostics.length>0||python.diagnostics.length>0;
   const sortId=<T extends {id:string}>(items:T[])=>items.sort((a,b)=>order(a.id,b.id));
   const graphFacts={sources,symbols:sortId([...facts.symbols,...python.symbols]),boundaries:sortId([...facts.boundaries,...python.boundaries]),
-    controls:sortId([...facts.controls,...python.controls]),edges:sortId([...facts.edges,...python.edges]),diagnostics};
+    controls:sortId([...facts.controls,...python.controls]),edges:sortId([...facts.edges,...python.edges,...links.edges]),diagnostics};
   const graph=Graph.parse({snapshot:{id:"snapshot:"+sha([d.rootKey,configHash,manifestHash,version,partial?"partial":"complete",sha(JSON.stringify(graphFacts))].join("\0")),
       schemaVersion:1,analyzerVersion:version,configHash,manifestHash,dirty:true,
       createdAt:new Date().toISOString(),status:partial?"partial":"complete",coverage},...graphFacts});

@@ -11,4 +11,5 @@
 - Opt-in SQLite snapshot store, transactional immutable publication, three-snapshot retention, validated language partition reuse, explicit read-only historical queries and full reindex option.
 - Framework entry discovery for Express, NestJS and static Next.js routing; React JSX component and handler candidates. Search and flow work from route entry to handler and services.
 - Python framework adapters: FastAPI/Flask HTTP decorators, local router/blueprint prefixes, Django literal URLconf, Celery task entries and same-file dispatch candidates.
-- No UI yet; cross-language contracts, fine-grained dependency invalidation and direct SQL queries remain future work.
+- Cross-language HTTP candidates via literal fetch/requests/httpx and explicit origin-to-service-root configuration; exact method/path, provenance at both endpoints, ambiguity groups.
+- No UI yet; event contracts, fine-grained dependency invalidation and direct SQL queries remain future work.

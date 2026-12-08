@@ -7,13 +7,15 @@ import json
 import re
 import sys
 import symtable
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-VERSION = "py-0.3"
+VERSION = "py-0.4"
 MAX_INPUT = 128 * 1024 * 1024
 MAX_NODES = 1_000_000
 MAX_FILE_NODES = 100_000
+HTTP_CLIENT_APIS = {p+"."+v for p in ("requests","httpx") for v in ("get","post","put","patch","delete","head","options")}
 
 
 def digest(*parts):
@@ -50,6 +52,7 @@ class File:
     boundaries: dict = field(default_factory=dict)
     diagnostics: list = field(default_factory=list)
     ordinals: dict = field(default_factory=dict)
+    http_count: int = 0
 
     def __post_init__(self):
         self.lines = re.split(r'\r\n|\r|\n', self.text)
@@ -471,6 +474,71 @@ class Resolver:
             scope = scope.parent
         return False
 
+    def imported_api(self, node, scope):
+        if isinstance(node, ast.Attribute):
+            parent = self.imported_api(node.value, scope)
+            return parent + "." + node.attr if parent else None
+        if not isinstance(node, ast.Name):
+            return None
+        while scope:
+            if scope.dynamic or node.id in scope.globals or node.id in scope.nonlocals:
+                return None
+            values = scope.bindings.get(node.id)
+            if values is None:
+                scope = scope.parent
+                while scope and scope.kind == "class":
+                    scope = scope.parent
+                continue
+            if len(values) != 1 or values[0][2]:
+                return None
+            kind, value, _ = values[0]
+            if kind == "module" and not self.internal(value):
+                return value
+            if kind == "from":
+                level, mod, member = value
+                if not level and mod and not self.internal(mod):
+                    return mod + "." + member
+            return None
+        return None
+
+    def http_call(self, node, scope):
+        file = scope.file
+        if file.source["parseStatus"] != "parsed" or file.root.dynamic:
+            return
+        api = self.imported_api(node.func, scope)
+        if not api or api not in HTTP_CLIENT_APIS:
+            return
+        if any(k.arg is None for k in node.keywords):
+            return
+        raw = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg=="url"),None)
+        if not isinstance(raw, ast.Constant) or not isinstance(raw.value, str) or len(raw.value)>1024 or any(c in "?#\\%" or ord(c)<=32 or ord(c)==127 for c in raw.value):
+            return
+        try:
+            url = urlsplit(raw.value)
+            if url.scheme not in ("http","https") or not url.hostname or url.username is not None or url.password is not None:
+                return
+            host = url.hostname
+            if not re.fullmatch(r"[a-zA-Z0-9.-]+",host):
+                return
+            port = url.port
+            origin = url.scheme + "://" + host.lower() + (":"+str(port) if port and port != (443 if url.scheme=="https" else 80) else "")
+            path = url.path or "/"
+            if not re.fullmatch(r"/[A-Za-z0-9_./~-]*",path) or "//" in path or any(s in (".","..") for s in path.split("/")):
+                return
+            file.http_count += 1
+            if file.http_count > 1000:
+                if file.http_count == 1001:
+                    file.diagnostics.append({"severity":"warning","code":"HTTP_CLIENT_LIMIT","fileId":file.source["fileId"],
+                        "message":"Python HTTP client candidate budget exceeded","recoverable":True})
+                return
+            method = api.rsplit(".",1)[1].upper()
+            key = "http:py:"+digest(file.source["fileId"],origin,method,path)
+            boundary = file.boundaries.setdefault(key,{"id":key,"kind":"http","label":method+" "+path,
+                "contract":{"origin":origin,"method":method,"path":path},"reason":"Literal HTTP client URL; external destination not verified"})
+            file.edge(node,scope.symbol,boundary,"http_candidate","external","A-17","Imported HTTP client and literal contract")
+        except ValueError:
+            return
+
     def imports(self, node, scope):
         file = scope.file
         if isinstance(node, ast.Import):
@@ -529,6 +597,7 @@ class Resolver:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             self.imports(node, scope)
         if isinstance(node, ast.Call):
+            self.http_call(node,scope)
             target = self.expr(node.func, scope)
             kind = "calls"
             if target and target.kind == "symbol":
@@ -940,9 +1009,11 @@ def analyze(inputs):
     resolver = Resolver(files)
     for file in files:
         before = len(file.edges)
+        before_diag = len(file.diagnostics)
         try:
             for stmt in file.tree.body:
                 resolver.walk(stmt, file.root)
+            diagnostics.extend(file.diagnostics[before_diag:])
         except (ValueError, RecursionError, UnicodeError):
             file.edges = file.edges[:before]
             file.boundaries.clear()

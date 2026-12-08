@@ -10,7 +10,7 @@ export interface AnalyzerInput { source: Source; text?: string }
 export interface Facts { sources: Source[]; symbols: SymbolNode[]; boundaries: Graph["boundaries"]; controls:Graph["controls"]; edges: Edge[]; diagnostics: Diagnostic[] }
 const digest=(s:string)=>createHash("sha256").update(s).digest("hex");
 const virtual=(p:string)=>"/workspace/"+p;
-const version="ts-0.4";
+const version="ts-0.5";
 type Executable=ts.FunctionDeclaration|ts.FunctionExpression|ts.ArrowFunction|ts.MethodDeclaration|ts.ConstructorDeclaration|ts.GetAccessorDeclaration|ts.SetAccessorDeclaration;
 function executable(n:ts.Node):n is Executable {
   return ts.isFunctionDeclaration(n)||ts.isFunctionExpression(n)||ts.isArrowFunction(n)||ts.isMethodDeclaration(n)||ts.isConstructorDeclaration(n)||ts.isGetAccessorDeclaration(n)||ts.isSetAccessorDeclaration(n);
@@ -320,6 +320,11 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
         relation:(site,from,to,kind,reason)=>addEdge(sf,site,from,to,kind,"inferred","A-07",reason),
         unknown:(site,from,label,reason)=>addEdge(sf,site,from,boundary("unresolved",label,reason),"handles","unresolved","A-13",reason),
         limit:()=>diagnostic("FRAMEWORK_LIMIT","Framework adapter budget exceeded; remaining candidates omitted",source),
+        http:(site,from,origin,method,path)=>{
+          const id="http:ts:"+digest([origin,method,path].join("\0"));
+          if(!boundaryIds.has(id)){boundaryIds.add(id);result.boundaries.push({id,kind:"http",label:method+" "+path,contract:{origin,method,path},reason:"Literal fetch URL; external destination not verified"});}
+          addEdge(sf,site,from,{id},"http_candidate","external","A-17","Unshadowed fetch with literal HTTP contract");
+        },
       });
     }
   }

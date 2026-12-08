@@ -62,6 +62,7 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 | [15 — Snapshots e cache](docs/15-snapshot-cache.md) | SQLite local e reaproveitamento incremental |
 | [16 — Frameworks JS/TS](docs/16-js-frameworks.md) | Entradas Express, Nest, Next e React |
 | [17 — Frameworks Python](docs/17-python-frameworks.md) | FastAPI, Flask, Django e Celery |
+| [18 — Contratos HTTP](docs/18-http-integrations.md) | Integrações JS/TS ↔ Python por origem, método e path |
 | [AGENTS.md](AGENTS.md) | Contrato dos agentes |
 
 ## Princípios
