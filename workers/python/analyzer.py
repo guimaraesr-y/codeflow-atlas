@@ -10,7 +10,7 @@ import symtable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-VERSION = "py-0.2"
+VERSION = "py-0.3"
 MAX_INPUT = 128 * 1024 * 1024
 MAX_NODES = 1_000_000
 MAX_FILE_NODES = 100_000
@@ -558,6 +558,180 @@ class Resolver:
 
 
 
+def analyze_frameworks(file, resolver):
+    """Recognize framework bindings, not names alone. Never import project code."""
+    if file.source["parseStatus"] != "parsed" or file.root.dynamic:
+        return
+    count = 0
+    verbs = {"get", "post", "put", "patch", "delete", "head", "options"}
+    def reserve():
+        nonlocal count
+        count += 1
+        if count == 1001:
+            file.diagnostics.append({"severity":"warning","code":"FRAMEWORK_LIMIT",
+                "fileId":file.source["fileId"],"message":"Python framework candidate budget exceeded","recoverable":True})
+        return count <= 1000
+
+    def binding(name, scope):
+        # Module-only framework factories and decorator bindings; do not guess in nested scopes.
+        if scope is not file.root or scope.dynamic:
+            return None
+        values = scope.bindings.get(name, [])
+        return values[0] if len(values) == 1 else None
+
+    def imported(n, scope):
+        if isinstance(n, ast.Attribute):
+            parent = imported(n.value, scope)
+            return parent + "." + n.attr if parent else None
+        if not isinstance(n, ast.Name):
+            return None
+        b = binding(n.id, scope)
+        if not b:
+            return None
+        kind, value, uncertain = b
+        if uncertain:
+            return None
+        if kind == "module" and not resolver.internal(value):
+            return value
+        if kind == "from":
+            level, mod, member = value
+            if not level and mod and not resolver.internal(mod):
+                return mod + "." + member
+        return None
+
+    direct_assignments = {s.value for s in file.tree.body if isinstance(s, (ast.Assign, ast.AnnAssign))}
+
+    def receiver(n):
+        if not isinstance(n, ast.Name):
+            return None
+        b = binding(n.id, file.root)
+        if not b or b[0] != "instance" or not isinstance(b[1], ast.Call):
+            return None
+        # The binding collector marks assignments inferred; require actual top-level assignment.
+        call = b[1]
+        if call not in direct_assignments:
+            return None
+        return imported(call.func, file.root), call
+
+    def literal(n):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and len(n.value) <= 512 and not any(ord(c)<32 or ord(c)==127 for c in n.value):
+            return n.value
+        return None
+
+    def kw(call, name):
+        return next((k.value for k in call.keywords if k.arg == name), None)
+
+    def path_join(a,b):
+        return ("/" + a.strip("/") if a.strip("/") else "") + b
+
+    def emit(site, target, framework, entry_type, label, **attrs):
+        if not reserve():
+            return
+        e = file.symbol(site, "entry", label, file.root.symbol, framework=framework, entryType=entry_type, **attrs)
+        if target and target.kind == "symbol" and target.value.kind == "function" and target.value.file.source["parseStatus"] == "parsed":
+            dest = target.value.symbol
+            state = "inferred"
+        else:
+            dest = file.boundary("Unknown handler", "Framework handler not uniquely established")
+            state = "unresolved"
+        file.edge(site, e, dest, "handles", state, "A-07" if state == "inferred" else "A-13",
+                  "Imported framework registration; runtime wiring not proven")
+        file.edge(site, file.root.symbol, e, "registers", "inferred", "A-07", "Static framework declaration")
+        return e
+
+    def methods(call, default):
+        n = kw(call, "methods")
+        if any(k.arg is None for k in call.keywords):
+            return []
+        if n is None:
+            return [default]
+        if not isinstance(n, (ast.List, ast.Tuple, ast.Set)) or len(n.elts) > 20:
+            return []
+        values = [literal(x) for x in n.elts]
+        if any(not x or x.lower() not in verbs for x in values):
+            return []
+        return list(dict.fromkeys(x.upper() for x in values))
+
+    tasks = {}
+    for stmt in file.tree.body:
+        if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        scope = file.scopes[stmt]
+        b = binding(stmt.name,file.root)
+        if not b or b[0] != "symbol" or b[1] is not scope:
+            continue
+        target = Target("symbol", scope, True)
+        for deco in stmt.decorator_list:
+            call = deco if isinstance(deco, ast.Call) else None
+            fn = call.func if call else deco
+            direct = imported(fn, file.root)
+            r = receiver(fn.value) if isinstance(fn, ast.Attribute) else None
+            factory = r[0] if r else None
+            method = fn.attr if isinstance(fn, ast.Attribute) else ""
+            if direct == "celery.shared_task" or (factory == "celery.Celery" and method == "task"):
+                explicit = literal(kw(call, "name")) if call else None
+                name = explicit or stmt.name
+                e = emit(deco,target,"celery","task","TASK "+name,taskName=name,explicitName=explicit is not None)
+                if e:
+                    tasks[scope.symbol["id"]] = e
+                continue
+            if not call or not call.args:
+                continue
+            path = literal(call.args[0])
+            if path is None or not path.startswith("/") or any(k.arg is None for k in call.keywords):
+                continue
+            if factory in ("fastapi.FastAPI","fastapi.APIRouter") and method in verbs | {"api_route"}:
+                prefix = literal(kw(r[1], "prefix")) if factory == "fastapi.APIRouter" else ""
+                if factory == "fastapi.APIRouter" and ((kw(r[1],"prefix") is not None and prefix is None) or any(k.arg is None for k in r[1].keywords)):
+                    continue
+                path = path_join(prefix or "",path)
+                framework, path_scope = "fastapi", "router-local" if factory.endswith("APIRouter") else "app-local"
+                methods_ = methods(call,"GET") if method == "api_route" else [method.upper()]
+            elif factory in ("flask.Flask","flask.Blueprint") and method in verbs | {"route"}:
+                prefix = literal(kw(r[1],"url_prefix")) if factory == "flask.Blueprint" else ""
+                if factory == "flask.Blueprint" and ((kw(r[1],"url_prefix") is not None and prefix is None) or any(k.arg is None for k in r[1].keywords)):
+                    continue
+                path = path_join(prefix or "",path)
+                framework, path_scope = "flask", "blueprint-local" if factory.endswith("Blueprint") else "app-local"
+                methods_ = methods(call,"GET") if method == "route" else [method.upper()]
+            else:
+                continue
+            for verb in methods_:
+                emit(deco,target,framework,"http",verb+" "+path,method=verb,path=path,pathScope=path_scope)
+
+    # urlpatterns must be a unique, top-level list/tuple assignment. Include/CBV are not guessed.
+    for stmt in file.tree.body:
+        if not isinstance(stmt, ast.Assign) or len(stmt.targets)!=1 or not isinstance(stmt.targets[0],ast.Name) or stmt.targets[0].id!="urlpatterns":
+            continue
+        if not binding("urlpatterns",file.root) or not isinstance(stmt.value,(ast.List,ast.Tuple)):
+            continue
+        for call in stmt.value.elts:
+            if not isinstance(call,ast.Call) or len(call.args)<2 or imported(call.func,file.root)!="django.urls.path":
+                continue
+            path=literal(call.args[0])
+            if path is None:
+                continue
+            path="/" + path.lstrip("/")
+            emit(call,resolver.expr(call.args[1],file.root),"django","http","ANY "+path,method="ANY",path=path,pathScope="urlconf-local")
+
+    # Tasks declared in this file; no guessed broker or queue, no normal call edge added.
+    for scope in file.scopes.values():
+        if scope.kind not in ("module","function"):
+            continue
+        body = scope.node.body if not isinstance(scope.node,ast.Lambda) else [scope.node.body]
+        stack = list(reversed(body))
+        while stack and count<=1000:
+            node=stack.pop()
+            if isinstance(node,DEFINITIONS) or isinstance(node,COMPREHENSIONS):
+                continue
+            if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr in ("delay","apply_async"):
+                t=resolver.expr(node.func.value,scope)
+                e=tasks.get(t.value.symbol["id"]) if t and t.kind=="symbol" else None
+                if e and reserve():
+                    file.edge(node,scope.symbol,e,"emits","inferred","A-08","Celery task dispatch candidate; broker and execution unverified")
+            stack.extend(reversed(list(ast.iter_child_nodes(node))))
+
+
 def build_cfg(file, scope):
     """Local control graph, with separate finally continuations."""
     owner = scope.symbol
@@ -775,6 +949,17 @@ def analyze(inputs):
             file.source["parseStatus"] = "partial"
             diagnostics.append({"severity": "warning", "code": "PY_RESOLUTION_PARTIAL",
                                 "fileId": file.source["fileId"], "message": "Python resolution incomplete; declaration facts retained", "recoverable": True})
+    for file in files:
+        before = (len(file.symbols), len(file.edges), dict(file.boundaries), len(file.diagnostics))
+        try:
+            analyze_frameworks(file, resolver)
+            diagnostics.extend(file.diagnostics[before[3]:])
+        except (ValueError, RecursionError, UnicodeError):
+            file.symbols = file.symbols[:before[0]]
+            file.edges = file.edges[:before[1]]
+            file.boundaries = before[2]
+            diagnostics.append({"severity":"warning","code":"FRAMEWORK_PARTIAL","fileId":file.source["fileId"],
+                                "message":"Python framework facts unavailable","recoverable":True})
     controls, control_edges = [], []
     for file in files:
         for scope in file.scopes.values():

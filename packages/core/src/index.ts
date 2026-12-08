@@ -6,7 +6,7 @@ import {findPython} from "./python-runtime.js";
 export {discover} from "./discovery.js";
 export {findPython} from "./python-runtime.js";
 
-const version="index-0.6";
+const version="index-0.7";
 type Partition="ts"|"python";
 export interface SnapshotCache {
   rootKey:string;
