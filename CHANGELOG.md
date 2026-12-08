@@ -8,4 +8,5 @@
 - Python static analyzer via isolated stdlib worker: scopes, imports, functions/classes, inferred methods/constructors, async, source spans, partial failure handling and mixed-language graph.
 - Local control-flow graphs for JavaScript, TypeScript and Python, including branches, short-circuit, loops, return/throw, try/catch/finally and conservative unsupported nodes.
 - Snapshot-scoped graph queries: ranked search with cursor, bounded BFS neighbors/path, file aggregation, CFG and diagnostics, plus CLI commands.
-- No persistent storage or UI yet.
+- Opt-in SQLite snapshot store, transactional immutable publication, three-snapshot retention, validated language partition reuse, explicit read-only historical queries and full reindex option.
+- No UI yet; fine-grained dependency invalidation and direct SQL queries remain future work.

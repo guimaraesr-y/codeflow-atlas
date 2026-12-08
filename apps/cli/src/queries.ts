@@ -1,17 +1,17 @@
 import {GraphQuery,QueryError,type Direction,type Filter,type Budget} from "@codeflow/query";
 import {EdgeKind,Resolution,type Graph} from "@codeflow/contracts";
-import {indexWorkspace} from "@codeflow/core";
+import {loadGraph} from "./snapshot.js";
 const usage="search <query> | flow <symbol-id> | path <from-id> <to-id> | cfg <symbol-id> | files | diagnostics; all require --workspace <path>";
 function parse(args:string[]){
   const command=args[0]!;
   const count=command==="path"?2:["diagnostics","files"].includes(command)?0:1;
   const positional=args.slice(1,1+count);
   if(positional.length!==count||positional.some(s=>!s||s.startsWith("--")))throw new QueryError(usage);
-  const common=["--workspace","--snapshot","--json"];
+  const common=["--workspace","--snapshot","--json","--cache","--cached"];
   const filters=["--mode","--edge-kinds","--resolutions","--language","--path-prefix","--exclude-tests","--exclude-boundaries","--max-nodes","--max-edges","--max-scanned"];
   const allowed=new Set([...common,...(command==="search"?["--limit","--cursor","--language"]:command==="flow"?["--direction","--depth",...filters]:command==="path"?["--depth",...filters]:command==="files"?filters:command==="diagnostics"?["--severity","--offset","--limit"]:[])]);
   const flags=new Map<string,string>();
-  const switches=new Set(["--json","--exclude-tests","--exclude-boundaries"]);
+  const switches=new Set(["--json","--exclude-tests","--exclude-boundaries","--cached"]);
   for(let i=1+count;i<args.length;i++){
     const flag=args[i]!;
     if(!allowed.has(flag)||flags.has(flag))throw new QueryError("Unexpected or duplicate option: "+flag);
@@ -38,8 +38,10 @@ export async function runQueryCommand(args:string[]):Promise<number>{
     const kinds=flags.get("--edge-kinds");if(kinds!==undefined){const p=EdgeKind.array().safeParse(kinds.split(","));if(!p.success)throw new QueryError("Invalid --edge-kinds");filter.edgeKinds=p.data;}
     const states=flags.get("--resolutions");if(states!==undefined){const p=Resolution.array().safeParse(states.split(","));if(!p.success)throw new QueryError("Invalid --resolutions");filter.resolutions=p.data;}
     const b:Partial<Budget>={maxNodes:number("--max-nodes",200),maxEdges:number("--max-edges",500),maxScanned:number("--max-scanned",50000)};
-    const g=indexWorkspace(workspace),query=new GraphQuery(g);
-    const expected=flags.get("--snapshot");if(expected)query.assertSnapshot(expected);
+    const expected=flags.get("--snapshot"),cache=flags.get("--cache"),cached=flags.has("--cached");
+    if(cached&&!cache)throw new QueryError("--cached requires --cache");
+    const g=await loadGraph(workspace,{...(cache?{cache}:{}),cached,...(expected?{expected}:{})}),query=new GraphQuery(g);
+    if(expected)query.assertSnapshot(expected);
     let result:unknown;
     if(command==="search"){
       const cursor=flags.get("--cursor");
@@ -55,7 +57,7 @@ export async function runQueryCommand(args:string[]):Promise<number>{
       if(severity!==undefined&&severity!=="info"&&severity!=="warning"&&severity!=="error")throw new QueryError("Invalid --severity");
       result=query.diagnostics({...(severity?{severity:severity as Graph["diagnostics"][number]["severity"]}:{}),limit:number("--limit",100),offset:number("--offset",0)});
     }
-    console.log(JSON.stringify(result,null,2));
+    console.log(JSON.stringify(cached?{...(result as object),sourceFreshness:"not_checked_cached_snapshot"}:result,null,2));
     const r=result as {truncated?:boolean;status?:string};
     return g.snapshot.status==="partial"||r.truncated||r.status==="partial"||r.status==="unavailable"?4:0;
   }catch(e){if(e instanceof QueryError){console.error(e.message);return 2;}console.error("Graph query failed: workspace unreadable or analyzer failed.");return 3;}

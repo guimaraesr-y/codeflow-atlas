@@ -2,11 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { resolve,join } from "node:path";
+import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
 const main=fileURLToPath(new URL("./main.js",import.meta.url));
 function cli(...args:string[]) { return spawnSync(process.execPath,[main,...args],{encoding:"utf8",timeout:10000}); }
-test("help explicitly distinguishes foundation",()=>{
-  const r=cli("--help"); assert.equal(r.status,0); assert.match(r.stdout,/not implemented yet/);
+test("help describes experimental features and optional cache",()=>{
+  const r=cli("--help"); assert.equal(r.status,0); assert.match(r.stdout,/experimental/); assert.match(r.stdout,/--cache/);
 });
 test("version and invalid argument",()=>{
   assert.equal(cli("--version").stdout.trim(),"0.1.0");
@@ -44,4 +46,27 @@ test("search, flow, path and cfg work through CLI with same snapshot",()=>{
   assert.equal(cfg.status,0,cfg.stderr);assert.ok(JSON.parse(cfg.stdout).nodes.length>0);
   assert.equal(cli("flow",from,"--workspace",workspace,"--depth","-1").status,2);
   assert.equal(cli("search","x").status,2);
+});
+
+test("cache CLI: fresh and explicitly historical queries, full rebuild, invalid options",t=>{
+  const base=mkdtempSync(join(tmpdir(),"atlas-cli-cache-")),workspace=join(base,"repo"),cache=join(base,"cache");
+  mkdirSync(workspace);mkdirSync(cache);t.after(()=>rmSync(base,{recursive:true,force:true}));
+  const file=join(workspace,"a.ts");
+  writeFileSync(file,"export function before(){}");
+  const first=cli("index",workspace,"--cache",cache);assert.equal(first.status,0,first.stderr);
+  const id=JSON.parse(first.stdout).snapshotId;
+  writeFileSync(file,"export function after(){}");
+  const old=cli("search","before","--workspace",workspace,"--cache",cache,"--cached","--snapshot",id);
+  assert.equal(old.status,0,old.stderr);
+  assert.equal(JSON.parse(old.stdout).sourceFreshness,"not_checked_cached_snapshot");
+  assert.equal(JSON.parse(old.stdout).total,1);
+  const fresh=cli("search","after","--workspace",workspace,"--cache",cache);
+  assert.equal(fresh.status,0,fresh.stderr);
+  assert.equal(JSON.parse(fresh.stdout).total,1);
+  assert.notEqual(JSON.parse(fresh.stdout).snapshotId,id);
+  assert.equal(cli("search","before","--workspace",workspace,"--cached").status,2);
+  assert.equal(cli("search","before","--workspace",workspace,"--cache",cache,"--cached","--snapshot","missing").status,2);
+  const full=cli("index",workspace,"--cache",cache,"--full");
+  assert.equal(full.status,0,full.stderr);assert.match(full.stderr,/"analyzed":\["ts"\]/);
+  assert.equal(cli("index",workspace,"--cache",workspace).status,3);
 });
