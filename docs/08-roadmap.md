@@ -1,0 +1,29 @@
+# 08 — Roadmap e autorização
+
+**DESIGN_REVIEW / IMPLEMENTATION_BLOCKED.** Aguardando OK explícito do proprietário. Todos os ciclos são planejados; este arquivo não autoriza implementação.
+
+| Ciclo | Entrega | Gate |
+| --- | --- | --- |
+| 0 | Especificação, README, AGENTS e revisão | Aprovação registrada |
+| 1 | Monorepo, contratos, CLI mínima, CI Windows/Linux, fixtures | Ambiente reproduzível |
+| 2 | Discovery segura, JS/TS símbolos/imports/chamadas, diagnósticos | A-01 a A-15 aplicáveis; oracle |
+| 3 | Python worker, escopos, imports, métodos, CFG das linguagens | Protocolo, parcial e testes |
+| 4 | SQLite, consultas, snapshots, incremental, cache | G-01 a G-07, equivalência full |
+| 5 | Adaptadores, fronteiras, entradas, cross-language | Evidências e negativos |
+| 6 | API loopback e UI busca→fluxo→fonte; layout/agrupamento | E2E, segurança |
+| 7 | Modos completos, recortes, exportação, controle/impacto, acessibilidade | P/U rastreados |
+| 8 | Hardening, benchmarks, empacotamento, docs de usuário | Q/S completos, RC |
+| 9 | Auditoria transversal e correções; instalação limpa e demo | Aceite final e release |
+
+Ajustes de sequência por ADR permitidos após aprovação sem remover gates; CLI funcional antes da UI. Nenhum merge com gate crítico falho.
+
+## Entrega final
+
+V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálogo de cobertura, demo sintética JS/TS/Python, benchmarks reproduzíveis, matriz de testes e limitações. Sem depender do PC do desenvolvedor. Não publicar pacote/serviço ou alterar visibilidade/licença sem autorização.
+
+## Aprovação
+
+- Revisão proposta: v0.1 (2026-12-08).
+- Aprovação: pendente.
+- Implementação: não iniciada.
+- Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.

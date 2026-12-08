@@ -1,0 +1,66 @@
+<div align="center">
+
+# CodeFlow Atlas
+
+**Explore the code. Follow the flow. Understand the system.**
+
+Explorador visual de fluxos de execução potenciais para JavaScript, TypeScript e Python.
+
+![Status](https://img.shields.io/badge/status-design%20review-orange)
+![Languages](https://img.shields.io/badge/languages-JS%20%7C%20TS%20%7C%20Python-blue)
+![Mode](https://img.shields.io/badge/mode-local%20first-green)
+
+</div>
+
+> Especificação v0.1 — aguardando aprovação do proprietário. Nenhum analisador ou aplicativo implementado. Diagramas conceituais.
+
+## Por quê?
+
+Ler um repositório não deveria exigir abrir dezenas de arquivos para descobrir o que acontece quando uma rota é acionada, um job roda ou um usuário realiza uma ação. CodeFlow Atlas transforma relações verificáveis do código em mapas navegáveis, permitindo recortar funcionalidades sem perder contexto.
+
+```mermaid
+flowchart LR
+ A["POST /orders<br/>routes.ts:18"] --> B["createOrder<br/>controller.ts:42"]
+ B --> C["OrderService.create<br/>service.ts:27"]
+ C --> D{"Estoque disponível?"}
+ D -->|sim| E["OrderRepository.save<br/>repository.ts:51"]
+ D -->|não| F["OutOfStockError"]
+ E --> G["publishOrderCreated<br/>events.ts:11"]
+ G -. "assinante candidato" .-> H["sendReceipt<br/>worker.py:30"]
+```
+
+Exemplo fictício: linha pontilhada é integração inferida; a condição vem da visão de controle, não de uma função inventada.
+
+| Visão | Pergunta |
+| --- | --- |
+| Fluxo de funcionalidade | O que pode acontecer a partir desta entrada? |
+| Chamadas e impacto | Quem chama este símbolo e o que ele chama? |
+| Controle | Quais condições, retornos e exceções existem na função? |
+| Arquitetura | Como arquivos, classes e pacotes se relacionam? |
+| Integrações | Onde o fluxo cruza HTTP, filas ou fronteiras externas? |
+
+Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo e clique nos nós para inspecionar o código. Salve recortes e exporte diagramas sem executar o projeto analisado ou enviar código à nuvem.
+
+## Documentação
+
+| Documento | Conteúdo |
+| --- | --- |
+| [01 — Produto](docs/01-product.md) | Escopo, jornadas e requisitos |
+| [02 — Análise](docs/02-analysis.md) | Regras semânticas e adaptadores |
+| [03 — Grafo](docs/03-graph-contract.md) | Contratos, evidências e consultas |
+| [04 — Arquitetura](docs/04-architecture.md) | CLI, API, componentes e cache |
+| [05 — UX](docs/05-ux.md) | Interface, navegação e exportação |
+| [06 — Segurança](docs/06-security.md) | Isolamento e privacidade |
+| [07 — Qualidade](docs/07-quality.md) | Testes, benchmarks e aceite |
+| [08 — Roadmap](docs/08-roadmap.md) | Ciclos e aprovação |
+| [09 — Decisões](docs/09-decisions.md) | ADRs e alternativas |
+| [AGENTS.md](AGENTS.md) | Contrato dos agentes |
+
+## Princípios
+
+- Evidência antes de inferência; nunca inventar chamadas.
+- Fluxos focados e expansíveis, não uma parede de nós.
+- Análise reproduzível, incremental, extensível e local.
+- Falhas parciais não invalidam o índice inteiro.
+
+Comandos de instalação serão publicados após implementação e validação. Licença e distribuição pública ainda não definidas.
