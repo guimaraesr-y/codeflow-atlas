@@ -9,4 +9,5 @@
 - Local control-flow graphs for JavaScript, TypeScript and Python, including branches, short-circuit, loops, return/throw, try/catch/finally and conservative unsupported nodes.
 - Snapshot-scoped graph queries: ranked search with cursor, bounded BFS neighbors/path, file aggregation, CFG and diagnostics, plus CLI commands.
 - Opt-in SQLite snapshot store, transactional immutable publication, three-snapshot retention, validated language partition reuse, explicit read-only historical queries and full reindex option.
-- No UI yet; fine-grained dependency invalidation and direct SQL queries remain future work.
+- Framework entry discovery for Express, NestJS and static Next.js routing; React JSX component and handler candidates. Search and flow work from route entry to handler and services.
+- No UI yet; Python adapters, cross-language contracts, fine-grained dependency invalidation and direct SQL queries remain future work.
