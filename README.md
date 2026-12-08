@@ -6,13 +6,13 @@
 
 Explorador visual de fluxos de execução potenciais para JavaScript, TypeScript e Python.
 
-![Status](https://img.shields.io/badge/status-design%20review-orange)
+![Status](https://img.shields.io/badge/status-foundation-blue)
 ![Languages](https://img.shields.io/badge/languages-JS%20%7C%20TS%20%7C%20Python-blue)
 ![Mode](https://img.shields.io/badge/mode-local%20first-green)
 
 </div>
 
-> Especificação v0.1 — aguardando aprovação do proprietário. Nenhum analisador ou aplicativo implementado. Diagramas conceituais.
+> Especificação v0.1 aprovada. Fundação em implementação; analisadores e interface ainda não disponíveis. Diagramas conceituais.
 
 ## Por quê?
 
@@ -63,4 +63,14 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 - Análise reproduzível, incremental, extensível e local.
 - Falhas parciais não invalidam o índice inteiro.
 
-Comandos de instalação serão publicados após implementação e validação. Licença e distribuição pública ainda não definidas.
+## Desenvolvimento — fundação
+
+Pré-requisitos: Node.js 22.13+ (linha 22), Python 3.11–3.13. Use pnpm 10.20.0 sem instalação global:
+
+```sh
+npx --yes pnpm@10.20.0 install --frozen-lockfile
+npx --yes pnpm@10.20.0 check
+node apps/cli/dist/main.js doctor --json
+```
+
+A CLI inicial oferece apenas doctor, --help e --version. A análise de código ainda não foi implementada. Licença e distribuição pública ainda não definidas.

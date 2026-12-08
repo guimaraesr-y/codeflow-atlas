@@ -2,7 +2,7 @@
 
 ## Autoridade e fase
 
-**DESIGN_REVIEW / IMPLEMENTATION_BLOCKED.** Não iniciar código, scaffolding, CI ou dependências até aprovação explícita do proprietário. Alterações documentais permitidas. Registrar aprovação em docs/08-roadmap.md. Docs são normativas; conflitos exigem ADR, preservando segurança. Exemplos não são implementação.
+**IMPLEMENTATION_APPROVED (2026-12-08).** O proprietário aprovou a especificação v0.1 e autorizou ciclos de implementação, teste, revisão, correção e merge. Registrar progresso em docs/08-roadmap.md. Docs são normativas; conflitos exigem ADR, preservando segurança. Exemplos não são implementação.
 
 ## Contrato técnico
 
