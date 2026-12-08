@@ -19,9 +19,9 @@ test("doctor JSON is machine readable",()=>{
   assert.equal(result.status,r.status===0?"ok":"partial");
 });
 
-test("index mixed fixture yields validated JSON and partial exit",()=>{
+test("index mixed fixture yields validated JSON across languages",()=>{
   const r=cli("index",resolve(import.meta.dirname,"../../../fixtures/mixed"),"--json");
-  assert.equal(r.status,4,r.stderr); const g=JSON.parse(r.stdout);
-  assert.equal(g.snapshot.coverage.skipped,1);
+  assert.equal(r.status,0,r.stderr); const g=JSON.parse(r.stdout);
+  assert.equal(g.snapshot.coverage.parsed,3);
   assert.ok(g.edges.some((e:{kind:string;resolution:string})=>e.kind==="calls"&&e.resolution==="resolved"));
 });

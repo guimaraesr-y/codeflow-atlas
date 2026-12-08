@@ -12,7 +12,7 @@ Explorador visual de fluxos de execução potenciais para JavaScript, TypeScript
 
 </div>
 
-> Especificação v0.1 aprovada. Fundação concluída; índice estático JS/TS experimental disponível via CLI. Python e interface visual ainda não disponíveis. Diagramas conceituais.
+> Especificação v0.1 aprovada. Fundação concluída; índice estático JS/TS/Python experimental disponível via CLI. Interface visual e CFG ainda não disponíveis. Diagramas conceituais.
 
 ## Por quê?
 
@@ -56,6 +56,7 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 | [09 — Decisões](docs/09-decisions.md) | ADRs e alternativas |
 | [10 — Cobertura experimental](docs/10-static-index-preview.md) | Capacidades do índice inicial |
 | [11 — Resolução por projeto](docs/11-project-resolution.md) | Monorepo, evidências, oracle e worker |
+| [12 — Análise Python](docs/12-python-analysis.md) | Escopos, imports, métodos, limitações e oracle |
 | [AGENTS.md](AGENTS.md) | Contrato dos agentes |
 
 ## Princípios
@@ -77,4 +78,4 @@ node apps/cli/dist/main.js index fixtures/mixed
 node apps/cli/dist/main.js index fixtures/mixed --json
 ```
 
-O comando index produz um resumo; --json retorna o grafo em memória, sem persistência. Exit 4 representa resultado parcial (por exemplo, Python ainda não analisado). O JSON contém nomes e localizações potencialmente sensíveis. Veja [cobertura experimental](docs/10-static-index-preview.md). Licença e distribuição pública ainda não definidas.
+O comando index produz um resumo; --json retorna o grafo em memória, sem persistência. Exit 4 representa resultado parcial (por exemplo, arquivo inválido ou runtime Python indisponível). O JSON contém nomes e localizações potencialmente sensíveis. Veja [cobertura experimental](docs/10-static-index-preview.md). Licença e distribuição pública ainda não definidas.

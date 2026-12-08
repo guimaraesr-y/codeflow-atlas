@@ -1,5 +1,7 @@
 # 11 — Resolução JS/TS por projeto (2b)
 
+Registro histórico do ciclo 2b; veja [12 — Análise Python](12-python-analysis.md) para suporte posterior.
+
 ## Implementado
 
 - Configurações TS/JS aninhadas, herança por extends relativo, seleção de arquivos pelo matcher virtual do compilador, referências entre projetos indexados, aliases específicos por projeto.
