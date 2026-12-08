@@ -63,6 +63,7 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 | [16 — Frameworks JS/TS](docs/16-js-frameworks.md) | Entradas Express, Nest, Next e React |
 | [17 — Frameworks Python](docs/17-python-frameworks.md) | FastAPI, Flask, Django e Celery |
 | [18 — Contratos HTTP](docs/18-http-integrations.md) | Integrações JS/TS ↔ Python por origem, método e path |
+| [19 — Catálogo de entradas](docs/19-entry-catalog.md) | Listagem e modo integrações |
 | [AGENTS.md](AGENTS.md) | Contrato dos agentes |
 
 ## Princípios

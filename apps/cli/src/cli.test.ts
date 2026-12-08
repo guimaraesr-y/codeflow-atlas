@@ -77,11 +77,16 @@ test("framework entry is searchable and navigable through handler and service wi
   writeFileSync(join(workspace,"service.ts"),"export function persist(){}");
   writeFileSync(join(workspace,"controller.ts"),"import {persist} from './service.js'; export function createOrder(){persist();}");
   writeFileSync(join(workspace,"app.ts"),"import express from 'express'; import {createOrder} from './controller.js'; const app=express(); app.post('/orders',createOrder);");
+  const catalog=cli("entries","--workspace",workspace,"--framework","express","--method","POST");
+  assert.equal(catalog.status,0,catalog.stderr);
+  const entries=JSON.parse(catalog.stdout);assert.equal(entries.total,1);assert.equal(entries.items[0].handlerCount,1);
   const result=cli("search","POST /orders","--workspace",workspace);
   assert.equal(result.status,0,result.stderr);
   const matches=JSON.parse(result.stdout);
   const root=matches.items.find((x:{symbol:{kind:string;name:string}})=>x.symbol.kind==="entry"&&x.symbol.name==="POST /orders")?.symbol.id;
-  assert.ok(root);
+  assert.ok(root);assert.equal(root,entries.items[0].symbol.id);
+  const integration=cli("flow",root,"--workspace",workspace,"--mode","integrations");
+  assert.equal(integration.status,0,integration.stderr);assert.equal(JSON.parse(integration.stdout).edges.length,1);
   const flow=cli("flow",root,"--workspace",workspace,"--depth","2","--snapshot",matches.snapshotId);
   assert.equal(flow.status,0,flow.stderr);
   const g=JSON.parse(flow.stdout);

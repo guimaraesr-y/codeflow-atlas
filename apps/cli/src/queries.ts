@@ -1,15 +1,15 @@
 import {GraphQuery,QueryError,type Direction,type Filter,type Budget} from "@codeflow/query";
 import {EdgeKind,Resolution,type Graph} from "@codeflow/contracts";
 import {loadGraph} from "./snapshot.js";
-const usage="search <query> | flow <symbol-id> | path <from-id> <to-id> | cfg <symbol-id> | files | diagnostics; all require --workspace <path>";
+const usage="search <query> | flow <symbol-id> | path <from-id> <to-id> | cfg <symbol-id> | files | entries | diagnostics; all require --workspace <path>";
 function parse(args:string[]){
   const command=args[0]!;
-  const count=command==="path"?2:["diagnostics","files"].includes(command)?0:1;
+  const count=command==="path"?2:["diagnostics","files","entries"].includes(command)?0:1;
   const positional=args.slice(1,1+count);
   if(positional.length!==count||positional.some(s=>!s||s.startsWith("--")))throw new QueryError(usage);
   const common=["--workspace","--snapshot","--json","--cache","--cached"];
   const filters=["--mode","--edge-kinds","--resolutions","--language","--path-prefix","--exclude-tests","--exclude-boundaries","--max-nodes","--max-edges","--max-scanned"];
-  const allowed=new Set([...common,...(command==="search"?["--limit","--cursor","--language"]:command==="flow"?["--direction","--depth",...filters]:command==="path"?["--depth",...filters]:command==="files"?filters:command==="diagnostics"?["--severity","--offset","--limit"]:[])]);
+  const allowed=new Set([...common,...(command==="search"?["--limit","--cursor","--language"]:command==="flow"?["--direction","--depth",...filters]:command==="path"?["--depth",...filters]:command==="files"?filters:command==="entries"?["--framework","--entry-type","--method","--query","--language","--path-prefix","--exclude-tests","--limit","--cursor"]:command==="diagnostics"?["--severity","--offset","--limit"]:[])]);
   const flags=new Map<string,string>();
   const switches=new Set(["--json","--exclude-tests","--exclude-boundaries","--cached"]);
   for(let i=1+count;i<args.length;i++){
@@ -27,7 +27,7 @@ export async function runQueryCommand(args:string[]):Promise<number>{
     const {command,positional,flags,workspace}=parse(args);
     const number=(key:string,def:number)=>{const v=flags.get(key);if(v===undefined)return def;if(!/^\d+$/.test(v))throw new QueryError("Invalid "+key);return Number(v);};
     const mode=flags.get("--mode")??(command==="files"?"dependencies":"calls");
-    if(mode!=="calls"&&mode!=="dependencies")throw new QueryError("Invalid --mode");
+    if(mode!=="calls"&&mode!=="dependencies"&&mode!=="integrations")throw new QueryError("Invalid --mode");
     const direction=flags.get("--direction")??"out";
     if(!["out","in","both"].includes(direction))throw new QueryError("Invalid --direction");
     const language=flags.get("--language");
@@ -52,6 +52,11 @@ export async function runQueryCommand(args:string[]):Promise<number>{
       result=query.path(positional[0]!,positional[1]!,{maxDepth:number("--depth",20),mode,filter,budget:b});
     }else if(command==="cfg")result=query.cfg(positional[0]!);
     else if(command==="files")result=query.fileGraph({mode,filter,budget:b});
+    else if(command==="entries"){
+      const framework=flags.get("--framework"),entryType=flags.get("--entry-type"),method=flags.get("--method"),q=flags.get("--query"),cursor=flags.get("--cursor");
+      result=query.entries({filter,limit:number("--limit",50),...(framework?{framework}:{}),...(entryType?{entryType}:{}),
+        ...(method?{method}:{}),...(q?{query:q}:{}),...(cursor?{cursor}:{})});
+    }
     else{
       const severity=flags.get("--severity");
       if(severity!==undefined&&severity!=="info"&&severity!=="warning"&&severity!=="error")throw new QueryError("Invalid --severity");
