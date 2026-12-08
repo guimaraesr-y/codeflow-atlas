@@ -1,0 +1,114 @@
+import { z } from "zod";
+
+export const schemaVersion = 1 as const;
+const id = z.string().min(1).max(512);
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+const relativePath = z.string().min(1).max(4096).refine(
+  p => !p.includes("\\") && !p.includes(":") && !p.includes("\0") &&
+    p.split("/").every(s => s !== "" && s !== "." && s !== ".."),
+  "Expected normalized relative path",
+);
+export const Language = z.enum(["javascript", "typescript", "python"]);
+export const Position = z.strictObject({ line: z.int().positive(), column: z.int().positive() });
+export const Span = z.strictObject({ start: Position, end: Position }).refine(
+  ({start, end}) => end.line > start.line || (end.line === start.line && end.column >= start.column),
+  "Span must be ordered",
+);
+export const Source = z.strictObject({
+  fileId: id, relativePath, language: Language, contentHash: hash,
+  encoding: z.string().min(1), size: z.int().nonnegative(),
+  parseStatus: z.enum(["parsed", "partial", "failed", "skipped"]),
+});
+const attrs = z.record(z.string(), z.json());
+export const SymbolNode = z.strictObject({
+  id, fileId: id, kind: z.enum(["module","class","function","method","constructor","arrow","closure","interface","type","entry"]),
+  name: z.string().min(1), qualifiedName: z.string().min(1),
+  parentId: id.nullable(), span: Span, signature: z.string().optional(), attributes: attrs,
+});
+export const Boundary = z.strictObject({
+  id, kind: z.enum(["external","unresolved","http","event","store","queue"]),
+  label: z.string().min(1), expression: z.string().optional(), contract: attrs.optional(),
+  reason: z.string().min(1),
+});
+export const ControlNode = z.strictObject({
+  id, ownerSymbolId: id, kind: z.enum(["entry","exit","branch","loop","call","statement","return","throw","unsupported"]),
+  span: Span.nullable(), label: z.string().min(1),
+}).refine(n => n.span !== null || n.kind === "entry" || n.kind === "exit", "Only synthetic entry/exit can omit span");
+export const Resolution = z.enum(["resolved","inferred","ambiguous","unresolved","external"]);
+export const EdgeKind = z.enum(["calls","constructs","awaits","registers","callback_candidate","emits","handles","imports","type_imports","exports","contains","extends","implements","references","http_candidate","event_candidate","reads_store","writes_store","control_next","control_true","control_false","control_exception"]);
+export const Evidence = z.strictObject({
+  fileId: id, sourceHash: hash, span: Span,
+  ruleId: z.string().min(1), adapterVersion: z.string().min(1), rationale: z.string().min(1),
+});
+export const Edge = z.strictObject({
+  id, fromId: id, toId: id, kind: EdgeKind, resolution: Resolution,
+  evidence: z.array(Evidence).min(1), candidateGroupId: id.optional(), attributes: attrs,
+}).refine(e => e.resolution !== "ambiguous" || e.candidateGroupId !== undefined,
+  "Ambiguous edges require a candidate group");
+export const Diagnostic = z.strictObject({
+  severity: z.enum(["info","warning","error"]), code: z.string().min(1),
+  fileId: id.optional(), span: Span.optional(), message: z.string().min(1), recoverable: z.boolean(),
+});
+export const Snapshot = z.strictObject({
+  id, schemaVersion: z.literal(schemaVersion), analyzerVersion: z.string().min(1),
+  configHash: hash, manifestHash: hash, commit: z.string().optional(), dirty: z.boolean(),
+  createdAt: z.iso.datetime(), status: z.enum(["complete","partial"]),
+  coverage: z.strictObject({ eligible: z.int().nonnegative(), parsed: z.int().nonnegative(),
+    partial: z.int().nonnegative(), failed: z.int().nonnegative(), skipped: z.int().nonnegative() })
+    .refine(c => c.parsed + c.partial + c.failed + c.skipped === c.eligible, "Coverage totals must match"),
+});
+export const SavedView = z.strictObject({
+  id, snapshotId: id, roots: z.array(id).min(1), mode: z.enum(["calls","impact","path","control","dependencies","integrations"]),
+  filters: attrs, depth: z.int().min(0).max(100), selection: id.nullable(),
+  viewport: z.strictObject({ x: z.number(), y: z.number(), zoom: z.number().positive() }), name: z.string().min(1),
+});
+export const Graph = z.strictObject({
+  snapshot: Snapshot, sources: z.array(Source), symbols: z.array(SymbolNode),
+  boundaries: z.array(Boundary), controls: z.array(ControlNode),
+  edges: z.array(Edge), diagnostics: z.array(Diagnostic),
+}).superRefine((g, ctx) => {
+  const fail = (message: string) => ctx.addIssue({code:"custom", message});
+  const sources = new Map(g.sources.map(s => [s.fileId, s]));
+  const symbols = new Map(g.symbols.map(s => [s.id, s]));
+  const controls = new Map(g.controls.map(s => [s.id, s]));
+  const allIds = [...sources.keys(), ...g.symbols.map(s => s.id), ...g.boundaries.map(s => s.id), ...g.controls.map(s => s.id), ...g.edges.map(e => e.id)];
+  if (sources.size !== g.sources.length || new Set(allIds).size !== allIds.length) fail("Duplicate graph ID");
+  if (new Set(g.sources.map(s => s.relativePath)).size !== g.sources.length) fail("Duplicate source path");
+  const counts = { parsed: 0, partial: 0, failed: 0, skipped: 0 };
+  for (const s of g.sources) counts[s.parseStatus]++;
+  for (const kind of ["parsed", "partial", "failed", "skipped"] as const) {
+    if (counts[kind] !== g.snapshot.coverage[kind]) fail("Source coverage mismatch: " + kind);
+  }
+  if (g.snapshot.status === "complete" && (counts.partial || counts.failed || counts.skipped)) fail("Complete snapshot contains incomplete sources");
+  const nodes = new Set([...sources.keys(), ...symbols.keys(), ...controls.keys(), ...g.boundaries.map(b=>b.id)]);
+  for (const s of g.symbols) {
+    if (!sources.has(s.fileId)) fail("Missing symbol source: " + s.id);
+    if (s.parentId !== null && (!symbols.has(s.parentId) || s.parentId === s.id)) fail("Invalid parent: " + s.id);
+  }
+  const visited = new Set<string>();
+  for (const s of g.symbols) {
+    const chain = new Set<string>();
+    let current: SymbolNode | undefined = s;
+    while (current && !visited.has(current.id)) {
+      if (chain.has(current.id)) { fail("Symbol parent cycle: " + s.id); break; }
+      chain.add(current.id);
+      current = current.parentId === null ? undefined : symbols.get(current.parentId);
+    }
+    for (const member of chain) visited.add(member);
+  }
+  for (const n of g.controls) if (!symbols.has(n.ownerSymbolId)) fail("Missing CFG owner: " + n.id);
+  for (const e of g.edges) {
+    if (!nodes.has(e.fromId) || !nodes.has(e.toId)) fail("Missing edge endpoint: " + e.id);
+    for (const v of e.evidence) if (sources.get(v.fileId)?.contentHash !== v.sourceHash) fail("Evidence source mismatch: " + e.id);
+    if (e.kind.startsWith("control_")) {
+      const a = controls.get(e.fromId), b = controls.get(e.toId);
+      if (!a || !b || a.ownerSymbolId !== b.ownerSymbolId) fail("Invalid control edge: " + e.id);
+    }
+  }
+  for (const d of g.diagnostics) if (d.fileId !== undefined && !sources.has(d.fileId)) fail("Missing diagnostic source");
+});
+export type Graph = z.infer<typeof Graph>;
+export type SymbolNode = z.infer<typeof SymbolNode>;
+export type Edge = z.infer<typeof Edge>;
+export type Source = z.infer<typeof Source>;
+export type Diagnostic = z.infer<typeof Diagnostic>;

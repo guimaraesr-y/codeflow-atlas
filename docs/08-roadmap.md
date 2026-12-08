@@ -1,6 +1,6 @@
 # 08 — Roadmap e autorização
 
-**DESIGN_REVIEW / IMPLEMENTATION_BLOCKED.** Aguardando OK explícito do proprietário. Todos os ciclos são planejados; este arquivo não autoriza implementação.
+**IMPLEMENTATION_APPROVED.** Aprovação explícita registrada em 2026-12-08. Ciclo 1 em execução; demais ciclos planejados.
 
 | Ciclo | Entrega | Gate |
 | --- | --- | --- |
@@ -24,6 +24,6 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 ## Aprovação
 
 - Revisão proposta: v0.1 (2026-12-08).
-- Aprovação: pendente.
-- Implementação: não iniciada.
+- Aprovação: explícita pelo proprietário em 2026-12-08.
+- Implementação: iniciada, ciclo 1.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.
