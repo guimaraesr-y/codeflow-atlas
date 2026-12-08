@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { schemaVersion } from "@codeflow/contracts";
 
-const help = "CodeFlow Atlas 0.1.0 (static index preview)\nUsage: codeflow doctor [--json] | index <path> [--json] | --help | --version\nJS/TS/Python indexing is experimental; control-flow and graph queries are not implemented yet.";
+const help = "CodeFlow Atlas 0.1.0 (static index preview)\nUsage: codeflow doctor [--json] | index <path> [--json] | --help | --version\nJS/TS/Python indexing is experimental; local control-flow is experimental; graph queries are not implemented yet.";
 async function run(args: string[]): Promise<number> {
   if (args.length === 0 || (args.length === 1 && args[0] === "--help")) { console.log(help); return 0; }
   if (args.length === 1 && args[0] === "--version") { console.log("0.1.0"); return 0; }
@@ -20,7 +20,7 @@ async function run(args: string[]): Promise<number> {
       const {indexWorkspace}=await import('@codeflow/core');
       const g=indexWorkspace(args[1]);
       if(args[2]==="--json") console.log(JSON.stringify(g));
-      else console.log(JSON.stringify({status:g.snapshot.status,coverage:g.snapshot.coverage,symbols:g.symbols.length,edges:g.edges.length,diagnostics:g.diagnostics},null,2));
+      else console.log(JSON.stringify({status:g.snapshot.status,coverage:g.snapshot.coverage,symbols:g.symbols.length,controls:g.controls.length,edges:g.edges.length,diagnostics:g.diagnostics},null,2));
       return g.snapshot.status==="complete"?0:4;
     } catch {
       console.error("Index failed: workspace unreadable or analyzer failed. No project code was intentionally executed.");

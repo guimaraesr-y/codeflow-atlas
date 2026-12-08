@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { AnalyzerInput,Facts } from "@codeflow/analyzer-ts";
-import { Source,SymbolNode,Boundary,Edge,Diagnostic } from "@codeflow/contracts";
+import { Source,SymbolNode,Boundary,ControlNode,Edge,Diagnostic } from "@codeflow/contracts";
 import { findPython,minimalEnv } from "./python-runtime.js";
 
 export interface WorkerBudget { timeoutMs:number; maxInputBytes:number; maxOutputBytes:number; heapMiB:number }
@@ -37,7 +37,7 @@ function runWorker(files:AnalyzerInput[],configs:Map<string,string>,overrides:Pa
     if(result.protocolVersion!==1)throw new Error("Invalid protocol");
     const f=result.facts;
     return {sources:Source.array().parse(f.sources),symbols:SymbolNode.array().parse(f.symbols),boundaries:Boundary.array().parse(f.boundaries),
-      edges:Edge.array().parse(f.edges),diagnostics:Diagnostic.array().parse(f.diagnostics)};
+      controls:ControlNode.array().parse(f.controls),edges:Edge.array().parse(f.edges),diagnostics:Diagnostic.array().parse(f.diagnostics)};
   }catch{throw new WorkerFailure("WORKER_PROTOCOL");}
 }
 export function runStaticWorker(files:AnalyzerInput[],configs:Map<string,string>,overrides:Partial<WorkerBudget>={}):Facts {

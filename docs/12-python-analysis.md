@@ -1,5 +1,7 @@
 # 12 — Análise estática Python (3a)
 
+Registro histórico do ciclo 3a; veja [13 — Fluxo de controle](13-control-flow.md) para o CFG posterior.
+
 ## Implementado
 
 - Subprocesso Python 3.11–3.13, stdlib ast/symtable, sem imports ou execução do repositório, iniciado com -I -S -B; sem shell, cwd temporário e ambiente mínimo.

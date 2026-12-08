@@ -12,7 +12,7 @@ Explorador visual de fluxos de execução potenciais para JavaScript, TypeScript
 
 </div>
 
-> Especificação v0.1 aprovada. Fundação concluída; índice estático JS/TS/Python experimental disponível via CLI. Interface visual e CFG ainda não disponíveis. Diagramas conceituais.
+> Especificação v0.1 aprovada. Fundação concluída; índice estático JS/TS/Python experimental disponível via CLI. CFG local experimental disponível nas três linguagens; interface visual ainda não disponível. Diagramas conceituais.
 
 ## Por quê?
 
@@ -57,6 +57,7 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 | [10 — Cobertura experimental](docs/10-static-index-preview.md) | Capacidades do índice inicial |
 | [11 — Resolução por projeto](docs/11-project-resolution.md) | Monorepo, evidências, oracle e worker |
 | [12 — Análise Python](docs/12-python-analysis.md) | Escopos, imports, métodos, limitações e oracle |
+| [13 — Fluxo de controle](docs/13-control-flow.md) | CFG, ramificações, limites e testes |
 | [AGENTS.md](AGENTS.md) | Contrato dos agentes |
 
 ## Princípios

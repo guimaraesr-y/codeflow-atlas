@@ -5,7 +5,7 @@ import { discover,sha,type Limits,type InputFile } from "./discovery.js";
 export { discover } from "./discovery.js";
 export { findPython } from "./python-runtime.js";
 
-function empty():Facts {return {sources:[],symbols:[],boundaries:[],edges:[],diagnostics:[]};}
+function empty():Facts {return {sources:[],symbols:[],boundaries:[],controls:[],edges:[],diagnostics:[]};}
 function analyze(files:InputFile[],runner:()=>Facts,language:string):Facts {
   if(!files.length)return empty();
   try{
@@ -17,7 +17,7 @@ function analyze(files:InputFile[],runner:()=>Facts,language:string):Facts {
     // Validate cross references within each language before merging facts.
     const coverage={eligible:facts.sources.length,parsed:0,partial:0,failed:0,skipped:0};
     for(const s of facts.sources)coverage[s.parseStatus]++;
-    Graph.parse({...facts,controls:[],snapshot:{id:"validation",schemaVersion:1,analyzerVersion:"validation",
+    Graph.parse({...facts,snapshot:{id:"validation",schemaVersion:1,analyzerVersion:"validation",
       configHash:"a".repeat(64),manifestHash:"a".repeat(64),dirty:true,createdAt:"2026-12-08T00:00:00Z",
       status:coverage.failed||coverage.partial||coverage.skipped?"partial":"complete",coverage}});
     return facts;
@@ -40,9 +40,9 @@ export function indexWorkspace(path:string,limits:Partial<Limits>={}):Graph {
   const manifestHash=sha(JSON.stringify(sources.map(s=>[s.relativePath,s.contentHash])));
   const partial=d.partial||coverage.failed>0||coverage.partial>0||coverage.skipped>0||facts.diagnostics.length>0||python.diagnostics.length>0;
   const sortId=<T extends {id:string}>(items:T[])=>items.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
-  return Graph.parse({snapshot:{id:"snapshot:"+sha([d.rootKey,configHash,manifestHash,"index-0.3",partial?"partial":"complete",sha(JSON.stringify(diagnostics))].join("\0")),
-      schemaVersion:1,analyzerVersion:"index-0.3",configHash,manifestHash,dirty:true,
+  return Graph.parse({snapshot:{id:"snapshot:"+sha([d.rootKey,configHash,manifestHash,"index-0.4",partial?"partial":"complete",sha(JSON.stringify(diagnostics))].join("\0")),
+      schemaVersion:1,analyzerVersion:"index-0.4",configHash,manifestHash,dirty:true,
       createdAt:new Date().toISOString(),status:partial?"partial":"complete",coverage},
     sources,symbols:sortId([...facts.symbols,...python.symbols]),boundaries:sortId([...facts.boundaries,...python.boundaries]),
-    controls:[],edges:sortId([...facts.edges,...python.edges]),diagnostics});
+    controls:sortId([...facts.controls,...python.controls]),edges:sortId([...facts.edges,...python.edges]),diagnostics});
 }
