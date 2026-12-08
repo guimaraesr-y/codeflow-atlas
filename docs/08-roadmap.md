@@ -1,6 +1,6 @@
 # 08 — Roadmap e autorização
 
-**IMPLEMENTATION_APPROVED.** Aprovação explícita registrada em 2026-12-08. Ciclo 1 em execução; demais ciclos planejados.
+**IMPLEMENTATION_APPROVED.** Aprovação explícita registrada em 2026-12-08. Ciclo 1 concluído e mergeado no PR #1 (d0fd35e), CI Windows/Linux verde. Ciclo 2 em execução, subdividido em 2a (discovery + índice estático inicial, recorte submetido a CI) e 2b (resolução avançada, configurações, oracle ampliado). Veja docs/10-static-index-preview.md.
 
 | Ciclo | Entrega | Gate |
 | --- | --- | --- |
@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: iniciada, ciclo 1.
+- Implementação: ciclo 2 iniciado; ciclo 1 concluído.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.
