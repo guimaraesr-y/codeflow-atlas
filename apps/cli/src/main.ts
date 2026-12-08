@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { schemaVersion } from "@codeflow/contracts";
 
-const help = "CodeFlow Atlas 0.1.0 (static index preview)\nUsage: codeflow doctor [--json] | index <path> [--json] | --help | --version\nJS/TS/Python indexing is experimental; local control-flow is experimental; graph queries are not implemented yet.";
+const help = "CodeFlow Atlas 0.1.0 (static index preview)\nUsage: codeflow doctor [--json] | index <path> [--json] | --help | --version\nJS/TS/Python indexing is experimental; local control-flow is experimental; search, flow, path, cfg, files and diagnostics available with --workspace <path>; persistent storage is not implemented yet.";
 async function run(args: string[]): Promise<number> {
   if (args.length === 0 || (args.length === 1 && args[0] === "--help")) { console.log(help); return 0; }
   if (args.length === 1 && args[0] === "--version") { console.log("0.1.0"); return 0; }
@@ -26,6 +26,10 @@ async function run(args: string[]): Promise<number> {
       console.error("Index failed: workspace unreadable or analyzer failed. No project code was intentionally executed.");
       return 3;
     }
+  }
+  if(["search","flow","path","cfg","files","diagnostics"].includes(args[0]??"")){
+    const {runQueryCommand}=await import("./queries.js");
+    return runQueryCommand(args);
   }
   console.error("Invalid or not-yet-implemented command. Use --help.");
   return 2;

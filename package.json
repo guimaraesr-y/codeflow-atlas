@@ -12,7 +12,7 @@
     "build": "tsc -b",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
-    "test": "pnpm build && node --test packages/contracts/dist/graph.test.js apps/cli/dist/cli.test.js packages/core/dist/core.test.js packages/analyzer-ts/dist/analyzer.test.js",
+    "test": "pnpm build && node --test packages/contracts/dist/graph.test.js apps/cli/dist/cli.test.js packages/core/dist/core.test.js packages/analyzer-ts/dist/analyzer.test.js packages/query/dist/query.test.js",
     "check": "pnpm lint && pnpm typecheck && pnpm test"
   },
   "devDependencies": {

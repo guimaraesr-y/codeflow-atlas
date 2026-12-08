@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@codeflow/contracts": "workspace:*",
-    "@codeflow/core": "workspace:*"
+    "@codeflow/core": "workspace:*",
+    "@codeflow/query": "workspace:*"
   }
 }

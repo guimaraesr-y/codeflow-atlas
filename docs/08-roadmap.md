@@ -1,6 +1,6 @@
 # 08 — Roadmap e autorização
 
-**IMPLEMENTATION_APPROVED.** Aprovação explícita registrada em 2026-12-08. Ciclo 1 concluído e mergeado no PR #1 (d0fd35e), CI Windows/Linux verde. Ciclo 2a concluído (PR #2, 5907b45). Ciclo 2b mergeado (PR #3, 229f424): resolução por projeto e worker isolado. Ciclo 3a mergeado (PR #4, de13fa2): índice Python no mesmo grafo. Ciclo 3b entrega CFG local experimental das três linguagens (docs/13-control-flow.md), sujeito ao gate CI. Lacunas registradas para hardening. Veja docs/10-static-index-preview.md e docs/11-project-resolution.md.
+**IMPLEMENTATION_APPROVED.** Aprovação explícita registrada em 2026-12-08. Ciclo 1 concluído e mergeado no PR #1 (d0fd35e), CI Windows/Linux verde. Ciclo 2a concluído (PR #2, 5907b45). Ciclo 2b mergeado (PR #3, 229f424): resolução por projeto e worker isolado. Ciclo 3a mergeado (PR #4, de13fa2): índice Python no mesmo grafo. Ciclo 3b mergeado (PR #5, 8de4b69): CFG local experimental das três linguagens. Ciclo 4a entrega motor de consultas em memória e CLI (docs/14-graph-query.md), sujeito ao gate CI; 4b implementará persistência e incremental. Lacunas registradas para hardening. Veja docs/10-static-index-preview.md e docs/11-project-resolution.md.
 
 | Ciclo | Entrega | Gate |
 | --- | --- | --- |
@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: ciclo 3b em validação; ciclos 1, 2a, 2b e 3a mergeados.
+- Implementação: ciclo 4a em validação; ciclos 1, 2a, 2b, 3a e 3b mergeados.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.

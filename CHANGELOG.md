@@ -7,4 +7,5 @@
 - Project-aware JS/TS resolution, inherited config, explicit workspace packages, heritage and references, callback/union candidates and isolated compiler subprocess with input/output/time/heap budgets.
 - Python static analyzer via isolated stdlib worker: scopes, imports, functions/classes, inferred methods/constructors, async, source spans, partial failure handling and mixed-language graph.
 - Local control-flow graphs for JavaScript, TypeScript and Python, including branches, short-circuit, loops, return/throw, try/catch/finally and conservative unsupported nodes.
-- No storage, UI or graph query commands yet.
+- Snapshot-scoped graph queries: ranked search with cursor, bounded BFS neighbors/path, file aggregation, CFG and diagnostics, plus CLI commands.
+- No persistent storage or UI yet.
