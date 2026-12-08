@@ -1,5 +1,6 @@
 import ts from "typescript";
 import {buildCFG} from "./cfg.js";
+import {analyzeFrameworks} from "./frameworks.js";
 import { projectResolution } from "./projects.js";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
@@ -9,7 +10,7 @@ export interface AnalyzerInput { source: Source; text?: string }
 export interface Facts { sources: Source[]; symbols: SymbolNode[]; boundaries: Graph["boundaries"]; controls:Graph["controls"]; edges: Edge[]; diagnostics: Diagnostic[] }
 const digest=(s:string)=>createHash("sha256").update(s).digest("hex");
 const virtual=(p:string)=>"/workspace/"+p;
-const version="ts-0.3";
+const version="ts-0.4";
 type Executable=ts.FunctionDeclaration|ts.FunctionExpression|ts.ArrowFunction|ts.MethodDeclaration|ts.ConstructorDeclaration|ts.GetAccessorDeclaration|ts.SetAccessorDeclaration;
 function executable(n:ts.Node):n is Executable {
   return ts.isFunctionDeclaration(n)||ts.isFunctionExpression(n)||ts.isArrowFunction(n)||ts.isMethodDeclaration(n)||ts.isConstructorDeclaration(n)||ts.isGetAccessorDeclaration(n)||ts.isSetAccessorDeclaration(n);
@@ -305,6 +306,22 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
       ts.forEachChild(n,c=>calls(c,current));
     }
     ts.forEachChild(sf,n=>calls(n,module));
+    if(source.parseStatus==="parsed"&&!sf.isDeclarationFile&&!dynamicFiles.has(sf.fileName)&&!projects.uncertain.has(sf.fileName)){
+      analyzeFrameworks({sf,module,checker,nodeMap,mutated,target,configs,
+        external:name=>!projects.isInternal(name,sf.fileName)&&!projects.resolve(name,sf.fileName).resolvedModule,
+        entry:(site,parent,name,attributes)=>{
+          const key=[source.fileId,parent.id,name,"framework-entry",attributes.framework,attributes.entryType].join("\0");
+          const i=ordinal.get(key)??0;ordinal.set(key,i+1);
+          const symbol:SymbolNode={id:"entry:ts:"+digest(key+"\0"+i),fileId:source.fileId,kind:"entry",name,qualifiedName:parent.qualifiedName+"."+name,parentId:parent.id,span:span(sf,site),attributes};
+          result.symbols.push(symbol);
+          addEdge(sf,site,parent,symbol,"contains","resolved","A-04","Framework entry declared in source");
+          return symbol;
+        },
+        relation:(site,from,to,kind,reason)=>addEdge(sf,site,from,to,kind,"inferred","A-07",reason),
+        unknown:(site,from,label,reason)=>addEdge(sf,site,from,boundary("unresolved",label,reason),"handles","unresolved","A-13",reason),
+        limit:()=>diagnostic("FRAMEWORK_LIMIT","Framework adapter budget exceeded; remaining candidates omitted",source),
+      });
+    }
   }
   for(const [ast,owner] of nodeMap){
     if(!executable(ast)||!ast.body||owner.attributes.declarationOnly===true)continue;

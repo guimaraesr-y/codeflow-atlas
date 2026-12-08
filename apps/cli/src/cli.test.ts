@@ -70,3 +70,22 @@ test("cache CLI: fresh and explicitly historical queries, full rebuild, invalid 
   assert.equal(full.status,0,full.stderr);assert.match(full.stderr,/"analyzed":\["ts"\]/);
   assert.equal(cli("index",workspace,"--cache",workspace).status,3);
 });
+
+test("framework entry is searchable and navigable through handler and service without executing project",t=>{
+  const base=mkdtempSync(join(tmpdir(),"atlas-framework-cli-")),workspace=join(base,"repo");
+  mkdirSync(workspace);t.after(()=>rmSync(base,{recursive:true,force:true}));
+  writeFileSync(join(workspace,"service.ts"),"export function persist(){}");
+  writeFileSync(join(workspace,"controller.ts"),"import {persist} from './service.js'; export function createOrder(){persist();}");
+  writeFileSync(join(workspace,"app.ts"),"import express from 'express'; import {createOrder} from './controller.js'; const app=express(); app.post('/orders',createOrder);");
+  const result=cli("search","POST /orders","--workspace",workspace);
+  assert.equal(result.status,0,result.stderr);
+  const matches=JSON.parse(result.stdout);
+  const root=matches.items.find((x:{symbol:{kind:string;name:string}})=>x.symbol.kind==="entry"&&x.symbol.name==="POST /orders")?.symbol.id;
+  assert.ok(root);
+  const flow=cli("flow",root,"--workspace",workspace,"--depth","2","--snapshot",matches.snapshotId);
+  assert.equal(flow.status,0,flow.stderr);
+  const g=JSON.parse(flow.stdout);
+  assert.ok(g.nodes.some((n:{node:{name:string};distance:number})=>n.node.name==="createOrder"&&n.distance===1));
+  assert.ok(g.nodes.some((n:{node:{name:string};distance:number})=>n.node.name==="persist"&&n.distance===2));
+  assert.ok(g.edges.some((e:{kind:string;resolution:string})=>e.kind==="handles"&&e.resolution==="inferred"));
+});

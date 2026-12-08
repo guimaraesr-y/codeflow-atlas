@@ -184,3 +184,89 @@ test("oracle: 260 annotated call sites per language; resolved precision and reca
     assert.equal(fp,0);
   }
 });
+
+test("Express: imported factory, router mount, middleware and handler binding",()=>{
+  const g=analyzeTypeScript([src("app.ts",[
+    "import express, {Router as makeRouter} from 'express';",
+    "const app=express(); const router=makeRouter();",
+    "function auth(){} function save(){} function handler(){save();}",
+    "router.post('/orders', auth, handler); app.use('/api',router);",
+    "app.get('/health', ()=>{});",
+    "function shadow(app:any){ app.get('/fake', handler); }",
+    "const bogus={get(){}}; bogus.get('/fake2',handler);",
+    "router.get(dynamicPath,handler);",
+  ].join("\n"))]);
+  const entries=g.symbols.filter(s=>s.kind==="entry");
+  assert.deepEqual(entries.map(s=>s.name).sort(),["GET /health","POST /api/orders"]);
+  const order=entries.find(s=>s.name==="POST /api/orders")!;
+  assert.equal(order.attributes.pathScope,"mounted-candidate");
+  const ids=new Map(g.symbols.map(s=>[s.id,s.name]));
+  assert.deepEqual(g.edges.filter(e=>e.fromId===order.id&&e.kind==="handles").map(e=>ids.get(e.toId)).sort(),["auth","handler"]);
+  assert.ok(g.edges.filter(e=>e.kind==="handles").every(e=>e.resolution==="inferred"));
+  assert.ok(g.edges.some(e=>e.fromId===g.symbols.find(s=>s.name==="handler")?.id&&e.kind==="calls"&&ids.get(e.toId)==="save"));
+});
+test("Nest HTTP decorators respect import aliases and lexical provenance",()=>{
+  const g=analyzeTypeScript([src("controller.ts",[
+    "import {Controller as C, Get as Read, Post} from '@nestjs/common';",
+    "@C('orders') class Orders { @Read(':id') getOne(){} @Post() create(){} }",
+    "function Controller(x:any){return x;} function Get(x:any){return x;}",
+    "@Controller('fake') class Fake { @Get('fake') nope(){} }",
+  ].join("\n"))]);
+  assert.deepEqual(g.symbols.filter(s=>s.kind==="entry").map(s=>s.name).sort(),["GET /orders/:id","POST /orders"]);
+  const e=g.symbols.find(s=>s.name==="GET /orders/:id")!;
+  assert.equal(e.attributes.globalPrefixUnknown,true);
+  assert.ok(g.edges.some(x=>x.fromId===e.id&&x.kind==="handles"&&x.toId===g.symbols.find(s=>s.name==="getOne")?.id));
+});
+test("Next conventions and React handlers require project dependency and explicit symbols",()=>{
+  const files=[
+    src("app/orders/route.ts","export function GET(){}; export const POST=()=>{}; function DELETE(){}"),
+    src("app/[id]/route.ts","export function GET(){}"),
+    src("app/widget.tsx","function Button(){return <div/>} function clicked(){} export function Page(){return <Button onClick={clicked}/>;}"),
+  ];
+  const config=new Map([["package.json",JSON.stringify({dependencies:{next:"15.0.0",react:"19.0.0"}})]]);
+  const g=analyzeTypeScript(files,config),bare=analyzeTypeScript(files);
+  assert.deepEqual(g.symbols.filter(s=>s.kind==="entry").map(s=>s.name).sort(),["GET /orders","POST /orders"]);
+  assert.equal(bare.symbols.filter(s=>s.kind==="entry").length,0);
+  const page=g.symbols.find(s=>s.name==="Page")!;
+  const names=g.edges.filter(e=>e.fromId===page.id&&e.kind==="callback_candidate").map(e=>g.symbols.find(s=>s.id===e.toId)?.name);
+  assert.deepEqual(names.sort(),["Button","clicked"]);
+  assert.ok(!g.edges.some(e=>e.fromId===page.id&&e.kind==="calls"));
+});
+test("framework false positives: type imports, local path aliases and mutable receivers",()=>{
+  const g=analyzeTypeScript([
+    src("a.ts","import type express from 'express'; const app=express(); app.get('/fake',()=>{});"),
+    src("b.ts","import express from 'express'; let app=express(); app.get('/fake',()=>{});"),
+    src("c.ts","import express from 'express'; const app=express(); app.get('/fake',()=>{});"),
+    src("fake.ts","export default function express(){return {get(){}};}"),
+  ],new Map([["tsconfig.json",JSON.stringify({compilerOptions:{baseUrl:".",paths:{express:["fake.ts"]}}})]]));
+  assert.equal(g.symbols.filter(s=>s.kind==="entry").length,0);
+  const independent=analyzeTypeScript([
+    src("a.ts","import type express from 'express'; const app=express(); app.get('/fake',()=>{});"),
+    src("b.ts","import express from 'express'; let app=express(); app.get('/fake',()=>{});"),
+  ]);
+  assert.equal(independent.symbols.filter(s=>s.kind==="entry").length,0);
+});
+
+test("Next static page and Pages API default exports; special files excluded",()=>{
+  const g=analyzeTypeScript([
+    src("src/app/page.tsx","export default function Home(){return <div/>;}"),
+    src("src/pages/api/orders/index.ts","export default function handler(){}"),
+    src("src/pages/about.tsx","const About=()=>null; export default About;"),
+    src("src/pages/_app.tsx","export default function App(){}"),
+    src("src/pages/[slug].tsx","export default function Dynamic(){}"),
+  ],new Map([["package.json",JSON.stringify({dependencies:{next:"15.0.0"}})]]));
+  assert.deepEqual(g.symbols.filter(s=>s.kind==="entry").map(s=>s.name).sort(),["ANY /api/orders","PAGE /","PAGE /about"]);
+});
+test("Express unresolved handler and two distinct mounts retain evidence",()=>{
+  const g=analyzeTypeScript([src("a.ts",[
+    "import express from 'express';",
+    "const app=express(); const router=express.Router();",
+    "router.get('/x', unknownHandler); app.use('/a',router); app.use('/b',router);",
+  ].join("\n"))]);
+  const entries=g.symbols.filter(s=>s.kind==="entry");
+  assert.deepEqual(entries.map(s=>s.name).sort(),["GET /a/x","GET /b/x"]);
+  for(const e of entries){
+    assert.ok(g.edges.some(x=>x.fromId===e.id&&x.kind==="handles"&&x.resolution==="unresolved"));
+    assert.equal(g.edges.filter(x=>x.toId===e.id&&x.kind==="registers").length,2);
+  }
+});
