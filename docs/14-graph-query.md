@@ -2,7 +2,7 @@
 
 ## Entrega
 
-GraphQuery, pacote independente da UI e armazenamento, valida/copia o grafo e cria índices de nós, fontes, CFG por proprietário e adjacência de entrada/saída. Respostas contêm snapshotId e snapshotStatus; os resultados são cópias e não podem alterar o índice. A CLI reindexa em memória por comando nesta etapa.
+GraphQuery, pacote independente da UI e armazenamento, valida/copia o grafo e cria índices de nós, fontes, CFG por proprietário e adjacência de entrada/saída. Respostas contêm snapshotId e snapshotStatus; os resultados são cópias e não podem alterar o índice. A CLI reindexava em memória por comando no ciclo 4a; veja [15 — Snapshots e cache](15-snapshot-cache.md) para o reaproveitamento introduzido em 4b.
 
 | Operação | Comportamento |
 | --- | --- |

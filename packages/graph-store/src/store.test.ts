@@ -1,0 +1,145 @@
+import {test,type TestContext} from "node:test";
+import assert from "node:assert/strict";
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,renameSync,symlinkSync,readdirSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {DatabaseSync} from "node:sqlite";
+import {GraphStore,cacheLocation} from "./index.js";
+import {indexWithCache,indexWorkspace} from "@codeflow/core";
+function setup(t:TestContext){
+  const base=mkdtempSync(join(tmpdir(),"atlas-store-")),workspace=join(base,"repo"),cache=join(base,"cache");
+  mkdirSync(workspace);mkdirSync(cache);
+  t.after(()=>rmSync(base,{recursive:true,force:true}));
+  return {base,workspace,cache};
+}
+function normalized(g:ReturnType<typeof indexWorkspace>){return {...g,snapshot:{...g.snapshot,createdAt:""}};}
+test("SQLite persists immutable snapshots and unchanged partitions; full equivalence",t=>{
+  const {workspace,cache}=setup(t);
+  writeFileSync(join(workspace,"a.ts"),"export function a(){return 1;}");
+  writeFileSync(join(workspace,"b.py"),"def b(): return 2");
+  let store=new GraphStore(workspace,cache);
+  const first=indexWithCache(workspace,store);assert.deepEqual(first.stats.analyzed,["ts","python"]);assert.equal(first.stats.published,true);
+  store.close();store=new GraphStore(workspace,cache);
+  try{
+    assert.deepEqual(store.latest(),first.graph);
+    const hit=indexWithCache(workspace,store);assert.deepEqual(hit.stats.reused,["ts","python"]);
+    assert.deepEqual(hit.graph,first.graph);
+    assert.deepEqual(store.latest(),first.graph);
+    writeFileSync(join(workspace,"a.ts"),"export function changed(){return 3;}");
+    const changed=indexWithCache(workspace,store);
+    assert.deepEqual(changed.stats.analyzed,["ts"]);assert.deepEqual(changed.stats.reused,["python"]);
+    assert.ok(!changed.graph.symbols.some(s=>s.name==="a"));
+    assert.ok(changed.graph.symbols.some(s=>s.name==="changed"));
+    assert.deepEqual(normalized(changed.graph),normalized(indexWorkspace(workspace)));
+    assert.deepEqual(store.latest(first.graph.snapshot.id),first.graph);
+    const full=indexWithCache(workspace,store,{full:true});
+    assert.deepEqual(full.stats.analyzed,["ts","python"]);assert.deepEqual(full.stats.reused,[]);
+    assert.deepEqual(normalized(full.graph),normalized(changed.graph));
+  }finally{store.close();}
+  assert.deepEqual(readdirSync(workspace).sort(),["a.ts","b.py"]);
+});
+test("rename, deletion and new targets invalidate whole dependent language",t=>{
+  const {workspace,cache}=setup(t);
+  writeFileSync(join(workspace,"a.ts"),"import {f} from './b.js'; export function a(){f();}");
+  const store=new GraphStore(workspace,cache);
+  try{
+    const missing=indexWithCache(workspace,store);
+    assert.ok(missing.graph.edges.some(e=>e.kind==="calls"&&e.resolution==="unresolved"));
+    writeFileSync(join(workspace,"b.ts"),"export function f(){}");
+    const found=indexWithCache(workspace,store);
+    assert.deepEqual(found.stats.analyzed,["ts"]);
+    assert.ok(found.graph.edges.some(e=>e.kind==="calls"&&e.resolution==="resolved"));
+    renameSync(join(workspace,"b.ts"),join(workspace,"c.ts"));
+    const renamed=indexWithCache(workspace,store);
+    assert.ok(!renamed.graph.sources.some(s=>s.relativePath==="b.ts"));
+    assert.deepEqual(normalized(renamed.graph),normalized(indexWorkspace(workspace)));
+    rmSync(join(workspace,"c.ts"));
+    assert.deepEqual(normalized(indexWithCache(workspace,store).graph),normalized(indexWorkspace(workspace)));
+  }finally{store.close();}
+});
+test("partial failure never replaces last complete snapshot",t=>{
+  const {workspace,cache}=setup(t);const file=join(workspace,"a.py");
+  writeFileSync(file,"def a(): pass");
+  const store=new GraphStore(workspace,cache);
+  try{
+    const first=indexWithCache(workspace,store);
+    writeFileSync(file,"def broken(");
+    const bad=indexWithCache(workspace,store);
+    assert.equal(bad.graph.snapshot.status,"partial");assert.equal(bad.stats.published,false);
+    assert.deepEqual(store.latest(),first.graph);
+    writeFileSync(file,"def a(): pass");
+    const restored=indexWithCache(workspace,store);assert.deepEqual(restored.stats.reused,["python"]);
+  }finally{store.close();}
+});
+test("retention, payload integrity and path containment",t=>{
+  const {base,workspace,cache}=setup(t);
+  assert.throws(()=>new GraphStore(workspace,workspace),/outside/);
+  const link=join(base,"link");symlinkSync(workspace,link,process.platform==="win32"?"junction":"dir");
+  assert.throws(()=>new GraphStore(workspace,link));
+  const file=join(workspace,"a.ts"),store=new GraphStore(workspace,cache);
+  const ids:string[]=[];
+  try{
+    for(let i=0;i<4;i++){writeFileSync(file,"function f"+i+"(){}");ids.push(indexWithCache(workspace,store).graph.snapshot.id);}
+    assert.equal(store.latest(ids[0]),undefined);
+    assert.equal(store.latest()?.snapshot.id,ids[3]);
+  }finally{store.close();}
+  const db=new DatabaseSync(cacheLocation(workspace,cache).path);
+  db.prepare("UPDATE snapshots SET body='{}' WHERE id=?").run(ids[3]!);db.close();
+  const corrupt=new GraphStore(workspace,cache);try{assert.throws(()=>corrupt.latest(),/integrity/);}finally{corrupt.close();}
+});
+
+test("configuration changes invalidate both partitions, new ignore rules match full",t=>{
+  const {workspace,cache}=setup(t);
+  writeFileSync(join(workspace,"a.ts"),"export function a(){}");
+  writeFileSync(join(workspace,"b.py"),"def b(): pass");
+  const store=new GraphStore(workspace,cache);
+  try{
+    indexWithCache(workspace,store);
+    writeFileSync(join(workspace,"package.json"),'{"type":"module"}');
+    const changed=indexWithCache(workspace,store);
+    assert.deepEqual(changed.stats.analyzed,["ts","python"]);
+    assert.deepEqual(normalized(changed.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,".gitignore"),"a.ts");
+    const ignored=indexWithCache(workspace,store);
+    assert.ok(!ignored.graph.sources.some(s=>s.relativePath==="a.ts"));
+    assert.deepEqual(normalized(ignored.graph),normalized(indexWorkspace(workspace)));
+  }finally{store.close();}
+});
+test("unknown cache schema and unrelated database are refused without replacing them",t=>{
+  const {workspace,cache}=setup(t);
+  const path=cacheLocation(workspace,cache).path;
+  const db=new DatabaseSync(path);
+  db.exec("CREATE TABLE unrelated (value TEXT); INSERT INTO unrelated VALUES ('keep')");
+  db.close();
+  assert.throws(()=>new GraphStore(workspace,cache),/non-Atlas/);
+  const verify=new DatabaseSync(path);
+  assert.equal(verify.prepare("SELECT value FROM unrelated").get()?.value,"keep");
+  verify.exec("PRAGMA user_version=99");verify.close();
+  assert.throws(()=>new GraphStore(workspace,cache),/Unsupported cache schema/);
+});
+test("snapshot collision rolls back and preserves last valid graph",t=>{
+  const {workspace,cache}=setup(t);
+  writeFileSync(join(workspace,"a.ts"),"export function a(){}");
+  const store=new GraphStore(workspace,cache);
+  try{
+    const {graph}=indexWithCache(workspace,store);
+    const collision=structuredClone(graph);collision.snapshot.dirty=!collision.snapshot.dirty;
+    assert.throws(()=>store.publish(collision,[]),/collision/);
+    assert.deepEqual(store.latest(),graph);
+    assert.deepEqual(indexWithCache(workspace,store).stats.reused,["ts"]);
+  }finally{store.close();}
+});
+
+test("historical reads are read-only and missing cache is not created",t=>{
+  const {workspace,cache}=setup(t);
+  assert.throws(()=>new GraphStore(workspace,cache,{readOnly:true}));
+  assert.deepEqual(readdirSync(cache),[]);
+  writeFileSync(join(workspace,"a.ts"),"export function a(){}");
+  const writer=new GraphStore(workspace,cache);
+  const {graph}=indexWithCache(workspace,writer);writer.close();
+  const reader=new GraphStore(workspace,cache,{readOnly:true});
+  try{
+    assert.deepEqual(reader.latest(),graph);
+    assert.throws(()=>reader.publish(graph,[]));
+  }finally{reader.close();}
+});

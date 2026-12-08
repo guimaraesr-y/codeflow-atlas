@@ -14,6 +14,9 @@
     },
     {
       "path": "../../packages/query"
+    },
+    {
+      "path": "../../packages/graph-store"
     }
   ],
   "include": [
