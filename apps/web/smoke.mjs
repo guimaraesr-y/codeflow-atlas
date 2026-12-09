@@ -129,6 +129,13 @@ try{
   await page.getByText("Linked files · 2 nodes · 1 edges",{exact:true}).waitFor();
   await page.getByText("ELK layout",{exact:false}).waitFor({timeout:15000});
   assert.equal(await page.locator(".react-flow__node").count(),2);
+  await page.getByLabel("Group by",{exact:true}).selectOption("directory");
+  await page.getByText("Grouped: 1 nodes · 0 links",{exact:false}).waitFor();
+  await page.locator(".react-flow__node").first().click();
+  await page.getByText("2 indexed members · 1 internal relations (collapsed)",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Ungroup",exact:true}).click();
+  await page.locator(".react-flow__node").first().click();
+  await page.getByText("ELK layout",{exact:false}).waitFor({timeout:15000});
   await page.locator("button.relation").filter({hasText:"imports"}).click();
   await page.getByText("1 indexed cross-file occurrences",{exact:true}).waitFor();
   await page.getByRole("button",{name:"View evidence 1",exact:true}).click();
@@ -197,7 +204,7 @@ try{
   await page.getByRole("button",{name:"Files",exact:true}).click();
   await page.getByText("3 indexed files",{exact:true}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-  console.log(JSON.stringify({mixedFixture:true,graphFilters:true,fileGraph:true,fileGraphEvidence:true,fileGraphEmpty:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
+  console.log(JSON.stringify({mixedFixture:true,grouping:true,graphFilters:true,fileGraph:true,fileGraphEvidence:true,fileGraphEmpty:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
   if(process.env.ATLAS_SMOKE_SCREENSHOTS){
     await page.locator(".file-toggle").filter({hasText:"src/orders.ts"}).click();
     await page.locator(".file-symbol").filter({hasText:"createOrder"}).click();

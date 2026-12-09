@@ -64,7 +64,42 @@ function pathDisplay(result:PathResult):DisplayGraph{
   return {roots:result.nodes.length?[result.from]:[],nodes:result.nodes.map((n,distance)=>({...n,distance})),
     edges:result.edges,truncated:result.truncated,truncationReason:result.truncationReason};
 }
-type DisplayGraph=Pick<Flow,"nodes"|"edges"|"roots"|"truncated"|"truncationReason">;
+type GroupMode="none"|"file"|"directory";
+type ViewNode=Flow["nodes"][number]&{group?:{mode:Exclude<GroupMode,"none">;label:string;members:Flow["nodes"];internalCount:number}};
+type DisplayGraph=Omit<Pick<Flow,"nodes"|"edges"|"roots"|"truncated"|"truncationReason">,"nodes">&{nodes:ViewNode[]};
+function groupDisplay(graph:DisplayGraph,mode:Exclude<GroupMode,"none">):DisplayGraph{
+  const byId=new Map<string,string>(),groups=new Map<string,ViewNode>();
+  const nodes:ViewNode[]=[];
+  const count=(e:Graph["edges"][number])=>typeof e.attributes.occurrences==="number"?e.attributes.occurrences:1;
+  for(const n of graph.nodes){
+    if(!n.source){nodes.push(n);byId.set(n.id,n.id);continue;}
+    const path=n.source.relativePath;
+    const label=mode==="file"?path:path.includes("/")?path.slice(0,path.lastIndexOf("/")):".";
+    const id="view-group:"+mode+":"+label;
+    byId.set(n.id,id);
+    const existing=groups.get(id);
+    if(existing){existing.group!.members.push(n);existing.distance=Math.min(existing.distance,n.distance);}
+    else{
+      const group:ViewNode={id,node:n.source,source:null,distance:n.distance,group:{mode,label,members:[n],internalCount:0}};
+      groups.set(id,group);nodes.push(group);
+    }
+  }
+  const edges=new Map<string,Graph["edges"][number]>();
+  for(const e of graph.edges){
+    const from=byId.get(e.fromId),to=byId.get(e.toId);
+    if(!from||!to)continue;
+    if(from===to&&groups.has(from)){groups.get(from)!.group!.internalCount+=count(e);continue;}
+    const key=JSON.stringify([from,to,e.kind,e.resolution]);
+    const old=edges.get(key),total=typeof e.attributes.evidenceCount==="number"?e.attributes.evidenceCount:e.evidence.length;
+    if(old){
+      old.attributes.occurrences=Number(old.attributes.occurrences)+count(e);
+      old.attributes.evidenceCount=Number(old.attributes.evidenceCount)+total;
+      old.evidence=[...old.evidence,...e.evidence].slice(0,50);
+    }else edges.set(key,{id:"view-edge:"+e.id,fromId:from,toId:to,kind:e.kind,resolution:e.resolution,evidence:e.evidence.slice(0,50),
+      attributes:{occurrences:count(e),evidenceCount:total,viewAggregate:true}});
+  }
+  return {...graph,nodes,edges:[...edges.values()],roots:[...new Set(graph.roots.map(id=>byId.get(id)??id))]};
+}
 function cfgDisplay(cfg:CFG,source:Graph["sources"][number]):DisplayGraph{
   const roots=cfg.nodes.filter(n=>n.kind==="entry").map(n=>n.id);
   const byId=new Map(cfg.nodes.map(n=>[n.id,n])),adj=new Map<string,Graph["edges"]>();
@@ -89,14 +124,14 @@ async function api<T>(path:string,signal?:AbortSignal,body?:unknown):Promise<T>{
 }
 const fail=(e:unknown)=>e instanceof Error?e.message:"Unexpected error";
 const isAbort=(e:unknown)=>e instanceof Error&&e.name==="AbortError";
-function name(n:Flow["nodes"][number]){return "name" in n.node?n.node.name:"label" in n.node?n.node.label:"relativePath" in n.node?n.node.relativePath:n.id;}
+function name(n:ViewNode){return n.group?n.group.label: "name" in n.node?n.node.name:"label" in n.node?n.node.label:"relativePath" in n.node?n.node.relativePath:n.id;}
 function layout(flow:DisplayGraph,selected:string|null,positions?:Record<string,Point>){
   const rows=new Map<number,number>();
   const nodes:Node[]=flow.nodes.map(n=>{
     const column=n.distance,row=rows.get(column)??0;rows.set(column,row+1);
-    const kind="kind" in n.node?n.node.kind:"file";
+    const kind=n.group?n.group.mode+" group":"kind" in n.node?n.node.kind:"file";
     return {id:n.id,position:positions?.[n.id]??{x:column*350,y:row*125},className:"atlas-node "+("ownerSymbolId" in n.node?"cfg-"+n.node.kind+" ":"")+(flow.roots.includes(n.id)?"root-node":"")+(selected===n.id?" selected-node":""),
-      data:{label:<div className="node-content"><span className="node-kind">{kind}</span><strong>{name(n)}</strong><small>{n.source?.relativePath??"Boundary"}{"span" in n.node&&n.node.span?":"+n.node.span.start.line:""}</small></div>},sourcePosition:Position.Right,targetPosition:Position.Left,draggable:false};
+      data:{label:<div className="node-content"><span className="node-kind">{kind}</span><strong>{name(n)}</strong><small>{n.group?n.group.members.length+" members · "+n.group.internalCount+" internal relations":n.source?.relativePath??"Boundary"}{"span" in n.node&&n.node.span?":"+n.node.span.start.line:""}</small></div>},sourcePosition:Position.Right,targetPosition:Position.Left,draggable:false};
   });
   const edges:Edge[]=flow.edges.map(e=>({id:e.id,source:e.fromId,target:e.toId,label:typeof e.attributes.occurrences==="number"?e.kind+" ×"+e.attributes.occurrences:({"control_true":"true","control_false":"false","control_exception":"exception","control_next":"next"} as Record<string,string>)[e.kind]??e.kind,
     markerEnd:{type:MarkerType.ArrowClosed},style:{stroke:e.kind==="control_true"?"#58b89a":e.kind==="control_false"?"#d48a88":e.kind==="control_exception"?"#d5aa67":e.resolution==="resolved"?"#8999b3":"#c09b55",strokeWidth:1.5,...(e.resolution==="resolved"?{}:{strokeDasharray:"5 5"})}}));
@@ -169,17 +204,19 @@ function App(){
   const [results,setResults]=useState<Results|null>(null),[root,setRoot]=useState<string|null>(null),[selected,setSelected]=useState<string|null>(null);
   const [mode,setMode]=useState<QueryMode>("calls"),[direction,setDirection]=useState<Direction>("out"),[depth,setDepth]=useState(2);
   const [flow,setFlow]=useState<DisplayGraph|null>(null),[busy,setBusy]=useState(false),[listBusy,setListBusy]=useState(false);
+  const [groupMode,setGroupMode]=useState<GroupMode>("none");
   const [graphFilter,setGraphFilter]=useState<GraphFilter>(emptyFilter),[filterOpen,setFilterOpen]=useState(false);
   const [fileGraphActive,setFileGraphActive]=useState(false),[fileMode,setFileMode]=useState<QueryMode>("dependencies");
   const [pathStart,setPathStart]=useState<PathEndpoint|null>(null),[pathPair,setPathPair]=useState<PathPair|null>(null);
   const [pathStatus,setPathStatus]=useState<PathResult["status"]|"">(""),[pathDepth,setPathDepth]=useState(20);
   const [cfgOwner,setCfgOwner]=useState<{symbol:SymbolNode;source:Graph["sources"][number]}|null>(null),[cfgStatus,setCfgStatus]=useState("");
   const [selectedEdge,setSelectedEdge]=useState<string|null>(null),[sourceRequest,setSourceRequest]=useState<SourceRequest|null>(null);
+  const visibleFlow=useMemo(()=>flow&&groupMode!=="none"&&!cfgOwner&&!pathPair?groupDisplay(flow,groupMode):flow,[flow,groupMode,cfgOwner,pathPair]);
   const [arrangement,setArrangement]=useState<{flow:DisplayGraph;positions:Record<string,Point>}|null>(null),[layoutStatus,setLayoutStatus]=useState("Grid layout");
   useEffect(()=>{
-    if(!flow?.nodes.length)return;
+    if(!visibleFlow?.nodes.length)return;
     setLayoutStatus("Arranging…");
-    if(flow.nodes.length>200||flow.edges.length>500){setLayoutStatus("Grid fallback");return;}
+    if(visibleFlow.nodes.length>200||visibleFlow.edges.length>500){setLayoutStatus("Grid fallback");return;}
     let active=true,worker:Worker|undefined;
     const finish=()=>{worker?.terminate();};
     const timer=setTimeout(()=>{if(active){active=false;setLayoutStatus("Grid fallback");finish();}},8000);
@@ -188,16 +225,16 @@ function App(){
       worker.onmessage=(event:MessageEvent<LayoutResponse>)=>{
         if(!active)return;
         const data=event.data;
-        if("positions" in data&&flow.nodes.every(n=>{const p=data.positions[n.id];return p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Math.abs(p.x)<100000&&Math.abs(p.y)<100000;})){
-          setArrangement({flow,positions:data.positions});setLayoutStatus("ELK layout");
+        if("positions" in data&&visibleFlow.nodes.every(n=>{const p=data.positions[n.id];return p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Math.abs(p.x)<100000&&Math.abs(p.y)<100000;})){
+          setArrangement({flow:visibleFlow,positions:data.positions});setLayoutStatus("ELK layout");
         }else setLayoutStatus("Grid fallback");
         active=false;clearTimeout(timer);finish();
       };
       worker.onerror=()=>{if(active){active=false;clearTimeout(timer);setLayoutStatus("Grid fallback");finish();}};
-      worker.postMessage({nodes:flow.nodes.map(n=>n.id),edges:flow.edges.map(e=>({id:e.id,source:e.fromId,target:e.toId}))} satisfies LayoutRequest);
+      worker.postMessage({nodes:visibleFlow.nodes.map(n=>n.id),edges:visibleFlow.edges.map(e=>({id:e.id,source:e.fromId,target:e.toId}))} satisfies LayoutRequest);
     }catch{active=false;clearTimeout(timer);finish();setLayoutStatus("Grid fallback");}
     return ()=>{active=false;clearTimeout(timer);finish();};
-  },[flow]);
+  },[visibleFlow]);
   useEffect(()=>{
     const controller=new AbortController();
     async function boot(){
@@ -234,7 +271,7 @@ function App(){
             setFlow(null);setRoot(null);setSelected(null);setSelectedEdge(null);setSourceRequest(null);
             setCfgOwner(null);setCfgStatus("");setPathStart(null);setPathPair(null);setPathStatus("");setFileGraphActive(false);
             setResults(null);setQuery("");setSubmitted("");setListError("");setFlowError("");setBusy(false);setListBusy(false);
-            setArrangement(null);setGraphFilter(emptyFilter);setFilterOpen(false);setTab(next.counts.entries?"entries":"files");setWorkspace(next);
+            setArrangement(null);setGroupMode("none");setGraphFilter(emptyFilter);setFilterOpen(false);setTab(next.counts.entries?"entries":"files");setWorkspace(next);
           }
         }
       }catch(e){if(!isAbort(e)&&epoch===jobEpoch.current)setJobError(fail(e));}
@@ -281,16 +318,16 @@ function App(){
     }).catch(e=>{if(!isAbort(e))setFlowError(fail(e));}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});
     return ()=>controller.abort();
   },[workspace,root,mode,direction,depth,cfgOwner,pathPair,pathDepth,fileGraphActive,fileMode,graphFilter]);
-  const positions=arrangement?.flow===flow?arrangement?.positions:undefined;
-  const display=useMemo(()=>flow?layout(flow,selected,positions):null,[flow,selected,positions]);
+  const positions=arrangement?.flow===visibleFlow?arrangement?.positions:undefined;
+  const display=useMemo(()=>visibleFlow?layout(visibleFlow,selected,positions):null,[visibleFlow,selected,positions]);
   const canvasRef=useRef<HTMLDivElement>(null);
   const [viewport,setViewport]=useState<Viewport>({x:0,y:0,zoom:1});
   const bounds=useMemo(()=>{
-    if(!flow?.nodes.length)return null;
-    const data=layout(flow,null,positions).nodes;
+    if(!visibleFlow?.nodes.length)return null;
+    const data=layout(visibleFlow,null,positions).nodes;
     return {minX:Math.min(...data.map(n=>n.position.x)),minY:Math.min(...data.map(n=>n.position.y)),
       maxX:Math.max(...data.map(n=>n.position.x+230)),maxY:Math.max(...data.map(n=>n.position.y+86))};
-  },[flow,positions]);
+  },[visibleFlow,positions]);
   useLayoutEffect(()=>{
     const canvas=canvasRef.current;if(!canvas||!bounds)return;
     const fit=()=>{
@@ -301,11 +338,12 @@ function App(){
     };
     const observer=new ResizeObserver(fit);observer.observe(canvas);fit();return ()=>observer.disconnect();
   },[bounds,workspace]);
-  const detail=flow?.nodes.find(n=>n.id===selected);
-  const related=flow?.edges.filter(e=>e.fromId===selected||e.toId===selected)??[];
+  const detail=visibleFlow?.nodes.find(n=>n.id===selected);
+  const related=visibleFlow?.edges.filter(e=>e.fromId===selected||e.toId===selected)??[];
   const chooseNode=(id:string)=>{setSelected(id);setSelectedEdge(null);setSourceRequest(null);};
+  const changeGrouping=(next:GroupMode)=>{setGroupMode(next);setSelected(null);setSelectedEdge(null);setSourceRequest(null);};
   const chooseEdge=(id:string)=>{setSelectedEdge(id);setSelected(null);setSourceRequest(null);};
-  const edge=flow?.edges.find(e=>e.id===selectedEdge);
+  const edge=visibleFlow?.edges.find(e=>e.id===selectedEdge);
   const resetSpecial=()=>{setFileGraphActive(false);setCfgOwner(null);setCfgStatus("");setPathPair(null);setPathStatus("");};
   const open=(id:string)=>{if(id!==root||cfgOwner||pathPair||fileGraphActive)setFlow(null);resetSpecial();setRoot(id);chooseNode(id);};
   const pathEndpoint=():PathEndpoint|null=>detail&&"qualifiedName" in detail.node&&detail.source?
@@ -359,17 +397,17 @@ function App(){
           <label>Mode<select aria-label="Mode" value={mode} onChange={e=>setMode(e.target.value as QueryMode)}><option value="calls">Calls</option><option value="dependencies">Dependencies</option><option value="integrations">Integrations</option></select></label>
           <label>Direction<select value={direction} onChange={e=>setDirection(e.target.value as Direction)}><option value="out">Outgoing</option><option value="in">Incoming</option><option value="both">Both</option></select></label>
           <label>Depth<select value={depth} onChange={e=>setDepth(Number(e.target.value))}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>}</div>
-        {!cfgOwner&&<div className="filter-strip"><button aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}>Graph filters{activeFilter?" · active":""}</button>{activeFilter&&<button onClick={()=>applyGraphFilter(emptyFilter)}>Clear filters</button>}</div>}
+        {!cfgOwner&&<div className="filter-strip">{!pathPair&&<label>Group by <select aria-label="Group by" value={groupMode} onChange={e=>changeGrouping(e.target.value as GroupMode)}><option value="none">None</option><option value="file">File</option><option value="directory">Directory</option></select></label>}<button aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}>Graph filters{activeFilter?" · active":""}</button>{activeFilter&&<button onClick={()=>applyGraphFilter(emptyFilter)}>Clear filters</button>}</div>}
         {!cfgOwner&&filterOpen&&<GraphFilters key={JSON.stringify(graphFilter)} value={graphFilter} onApply={applyGraphFilter}/>}
         {(pathStart||pathPair)&&<div className="path-bar"><div><span className="kind">PATH START</span><strong title={(pathPair?.from??pathStart)?.path}>{(pathPair?.from??pathStart)?.label}</strong></div>{pathPair?<><span aria-hidden="true">→</span><div><span className="kind">DESTINATION</span><strong title={pathPair.to.path}>{pathPair.to.label}</strong></div></>:<p className="muted">Select a destination symbol, then choose Find path.</p>}<button onClick={()=>{setPathStart(null);if(pathPair)closePath();}}>Clear path</button></div>}
         <div className="canvas" ref={canvasRef} aria-busy={busy}>
           {busy&&<span className="canvas-notice">Updating graph…</span>}{flowError&&<span className="canvas-notice error" role="alert">{flowError}</span>}
-          {display&&flow?.nodes.length?<ReactFlow key={flow.roots.join(",")+(fileGraphActive?"files"+fileMode:pathPair?pathPair.from.id+pathPair.to.id+mode+pathDepth:cfgOwner?.symbol.id??mode+direction+depth)} nodes={display.nodes} edges={display.edges} onNodeClick={(_,n)=>chooseNode(n.id)} onEdgeClick={(_,e)=>chooseEdge(e.id)} viewport={viewport} onViewportChange={setViewport} minZoom={0.05} maxZoom={2.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable className={theme}><Background gap={22}/><Controls showInteractive={false}/><MiniMap pannable zoomable style={{width:140,height:88}}/></ReactFlow>:<div className="empty-canvas"><span>⌘</span><h2>{fileGraphActive?(busy?"Loading linked files…":"No linked files in this mode"):pathPair?(busy||!pathStatus?"Finding path…":pathStatus==="truncated"?"Search budget reached":"No path within depth"):cfgOwner?"No control flow available":"Explore your code"}</h2><p>{fileGraphActive?"Only files connected by indexed cross-file relations are shown. All indexed files remain available in Files.":pathPair?(pathStatus==="truncated"?"The bounded search was incomplete. No absence of a path is implied.":pathStatus==="not_found_within_depth"?"No directed path was found within the selected mode and maximum depth. Static analysis can miss dynamic relations.":"Looking for a directed static path."):cfgOwner?"The analyzer did not produce a CFG for this symbol.":"Browse Files, choose an entry or search for a symbol to build a bounded flow."}</p></div>}
+          {display&&visibleFlow?.nodes.length?<ReactFlow key={visibleFlow.roots.join(",")+groupMode+(fileGraphActive?"files"+fileMode:pathPair?pathPair.from.id+pathPair.to.id+mode+pathDepth:cfgOwner?.symbol.id??mode+direction+depth)} nodes={display.nodes} edges={display.edges} onNodeClick={(_,n)=>chooseNode(n.id)} onEdgeClick={(_,e)=>chooseEdge(e.id)} viewport={viewport} onViewportChange={setViewport} minZoom={0.05} maxZoom={2.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable className={theme}><Background gap={22}/><Controls showInteractive={false}/><MiniMap pannable zoomable style={{width:140,height:88}}/></ReactFlow>:<div className="empty-canvas"><span>⌘</span><h2>{fileGraphActive?(busy?"Loading linked files…":"No linked files in this mode"):pathPair?(busy||!pathStatus?"Finding path…":pathStatus==="truncated"?"Search budget reached":"No path within depth"):cfgOwner?"No control flow available":"Explore your code"}</h2><p>{fileGraphActive?"Only files connected by indexed cross-file relations are shown. All indexed files remain available in Files.":pathPair?(pathStatus==="truncated"?"The bounded search was incomplete. No absence of a path is implied.":pathStatus==="not_found_within_depth"?"No directed path was found within the selected mode and maximum depth. Static analysis can miss dynamic relations.":"Looking for a directed static path."):cfgOwner?"The analyzer did not produce a CFG for this symbol.":"Browse Files, choose an entry or search for a symbol to build a bounded flow."}</p></div>}
         </div>
-        <div className="graph-footer"><span>{fileGraphActive?"Linked files · ":pathPair&&pathStatus==="found"?"Path found · ":""}{flow?flow.nodes.length+" nodes · "+flow.edges.length+" edges":"No graph selected"}</span><span>{flow?layoutStatus+" · ":""}{flow?.truncated?"Truncated: "+flow.truncationReason:"Static analysis · not a runtime trace"}</span></div>
-        <details className="node-list"><summary>Text alternative — graph nodes</summary>{flow?.nodes.map(n=><button key={n.id} onClick={()=>chooseNode(n.id)}>{name(n)} · {n.source?.relativePath??"Boundary"}</button>)}</details>
+        <div className="graph-footer"><span>{fileGraphActive?"Linked files · ":pathPair&&pathStatus==="found"?"Path found · ":""}{flow?flow.nodes.length+" nodes · "+flow.edges.length+" edges":"No graph selected"}</span><span>{groupMode!=="none"&&!cfgOwner&&!pathPair&&visibleFlow?"Grouped: "+visibleFlow.nodes.length+" nodes · "+visibleFlow.edges.length+" links · ":""}{flow?layoutStatus+" · ":""}{flow?.truncated?"Truncated: "+flow.truncationReason:"Static analysis · not a runtime trace"}</span></div>
+        <details className="node-list"><summary>Text alternative — graph nodes</summary>{visibleFlow?.nodes.map(n=><button key={n.id} onClick={()=>chooseNode(n.id)}>{name(n)} · {n.group?n.group.members.length+" members":n.source?.relativePath??"Boundary"}</button>)}</details>
       </main>
-      <aside className="inspector" aria-label="Inspector"><div className="section-label">INSPECTOR</div>{detail?<><span className="kind">{"kind" in detail.node?detail.node.kind:"file"}</span><h2>{name(detail)}</h2><p className="path-text">{detail.source?.relativePath??"External or unresolved boundary"}{"span" in detail.node&&detail.node.span?":"+detail.node.span.start.line:""}</p>
+      <aside className="inspector" aria-label="Inspector"><div className="section-label">INSPECTOR</div>{detail?.group?<><span className="kind">{detail.group.mode} group</span><h2>{detail.group.label}</h2><p className="muted">{detail.group.members.length} indexed members · {detail.group.internalCount} internal relations (collapsed)</p><p className="muted">Display aggregation only. No new semantic relations are inferred.</p><button onClick={()=>changeGrouping("none")}>Ungroup</button><div className="section-label separated">MEMBERS</div>{detail.group.members.map(n=><button className="relation" key={n.id} onClick={()=>{changeGrouping("none");chooseNode(n.id);}}>{name(n)}<small>{n.source?.relativePath}</small></button>)}<div className="section-label separated">AGGREGATED RELATIONS</div>{related.map(e=><button className="relation" key={e.id} onClick={()=>chooseEdge(e.id)}>{e.kind} · {e.resolution}<small>{e.attributes.occurrences as number} occurrences</small></button>)}</>:detail?<><span className="kind">{"kind" in detail.node?detail.node.kind:"file"}</span><h2>{name(detail)}</h2><p className="path-text">{detail.source?.relativePath??"External or unresolved boundary"}{"span" in detail.node&&detail.node.span?":"+detail.node.span.start.line:""}</p>
         {"name" in detail.node&&<button className="primary" onClick={()=>open(detail.id)}>Explore from here</button>}
         {"qualifiedName" in detail.node&&["complete","partial","unavailable"].includes(String(detail.node.attributes.cfgStatus))&&<button onClick={openCfg}>View control flow (CFG)</button>}
         {"qualifiedName" in detail.node&&!cfgOwner&&!pathPair&&<div className="path-actions"><button onClick={markStart}>Set path start</button>{pathStart&&<button onClick={findPath}>Find path to this symbol</button>}</div>}
@@ -377,8 +415,8 @@ function App(){
         {"relativePath" in detail.node&&detail.source&&<><p className="muted">Indexed file · {detail.source.language}</p><button onClick={()=>{if(detail.source)viewFile(detail.source);}}>View file source</button></>}
         {"reason" in detail.node&&<p className="notice">{detail.node.reason}</p>}
         {detail.source&&"span" in detail.node&&detail.node.span&&<button onClick={()=>{if(detail.source&&"span" in detail.node&&detail.node.span)setSourceRequest({fileId:detail.source.fileId,span:detail.node.span,hash:detail.source.contentHash});}}>View code</button>}
-        <div className="section-label separated">RELATIONS · {related.length}</div><div className="relation-list">{related.map(e=><button key={e.id} className="relation" onClick={()=>chooseEdge(e.id)}><strong>{e.kind}</strong><span className="kind">{e.resolution}</span><small>{name(flow!.nodes.find(n=>n.id===(e.fromId===detail.id?e.toId:e.fromId))!)}</small></button>)}</div>
-        </>:edge?<><span className="kind">{edge.resolution}</span><h2>{edge.kind}</h2>{typeof edge.attributes.occurrences==="number"&&<p className="muted">{edge.attributes.occurrences} indexed cross-file occurrences</p>}<p className="muted">{edge.resolution==="resolved"?"Statically resolved relation":"Candidate or boundary; runtime execution not proven"}</p>
+        <div className="section-label separated">RELATIONS · {related.length}</div><div className="relation-list">{related.map(e=><button key={e.id} className="relation" onClick={()=>chooseEdge(e.id)}><strong>{e.kind}</strong><span className="kind">{e.resolution}</span><small>{name(visibleFlow!.nodes.find(n=>n.id===(e.fromId===detail.id?e.toId:e.fromId))!)}</small></button>)}</div>
+        </>:edge?<><span className="kind">{edge.resolution}</span><h2>{edge.kind}</h2>{typeof edge.attributes.occurrences==="number"&&<p className="muted">{edge.attributes.occurrences} {edge.attributes.viewAggregate?"grouped occurrences":"indexed cross-file occurrences"}</p>}<p className="muted">{edge.resolution==="resolved"?"Statically resolved relation":"Candidate or boundary; runtime execution not proven"}</p>
           <div className="section-label separated">EVIDENCE · {typeof edge.attributes.evidenceCount==="number"?edge.attributes.evidenceCount:edge.evidence.length}</div>
           {edge.evidence.slice(0,50).map((ev,i)=><div className="evidence" key={i}><strong>{ev.ruleId} · {ev.adapterVersion}</strong><p>{ev.rationale}</p><small>Line {ev.span.start.line}:{ev.span.start.column}</small><button onClick={()=>setSourceRequest({fileId:ev.fileId,span:ev.span,hash:ev.sourceHash})}>View evidence {i+1}</button></div>)}
           {(typeof edge.attributes.evidenceCount==="number"?edge.attributes.evidenceCount:edge.evidence.length)>50&&<p className="muted">Showing first 50 evidence sites.</p>}</>:sourceRequest?null:<p className="muted">Select a node, edge or file to inspect its context.</p>}
