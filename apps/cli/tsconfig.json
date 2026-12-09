@@ -17,6 +17,9 @@
     },
     {
       "path": "../../packages/graph-store"
+    },
+    {
+      "path": "../server"
     }
   ],
   "include": [

@@ -1,3 +1,4 @@
+import {readIndexedSource} from "./discovery.js";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSync, existsSync } from "node:fs";
@@ -408,4 +409,14 @@ test("HTTP ambiguity, exact path, shadowed clients and unsupported contracts",t=
   assert.equal(bad.snapshot.status,"partial");
   assert.ok(bad.diagnostics.some(d=>d.code==="INTEGRATION_CONFIG_INVALID"));
   assert.equal(bad.edges.filter(e=>e.kind==="http_candidate"&&symbols.has(e.toId)).length,0);
+});
+
+test("source inspector verifies indexed identity, content hash and traversal rejection",t=>{
+  const p=temp(t);const file=join(p,"a.ts");
+  writeFileSync(file,"function a(){}");
+  const g=indexWorkspace(p),source=g.sources[0]!;
+  assert.equal(readIndexedSource(p,source),"function a(){}");
+  assert.throws(()=>readIndexedSource(p,{...source,relativePath:"../a.ts"}));
+  writeFileSync(file,"function b(){}");
+  assert.throws(()=>readIndexedSource(p,source));
 });

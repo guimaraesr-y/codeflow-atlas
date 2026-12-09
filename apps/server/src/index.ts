@@ -1,0 +1,97 @@
+import Fastify from "fastify";
+import {randomBytes,timingSafeEqual} from "node:crypto";
+import {Graph,EdgeKind,Resolution,type Source} from "@codeflow/contracts";
+import {GraphQuery,QueryError} from "@codeflow/query";
+import {z} from "zod";
+
+const id=z.string().min(1).max(512),text=z.string().min(1).max(256);
+const language=z.enum(["javascript","typescript","python"]);
+const mode=z.enum(["calls","dependencies","integrations"]);
+const filter=z.strictObject({edgeKinds:z.array(EdgeKind).max(30).optional(),resolutions:z.array(Resolution).max(5).optional(),
+  languages:z.array(language).max(3).optional(),pathPrefix:z.string().max(4096).optional(),includeTests:z.boolean().optional(),includeBoundaries:z.boolean().optional()});
+const budget=z.strictObject({maxNodes:z.number().int().min(1).max(1000).optional(),maxEdges:z.number().int().min(1).max(5000).optional(),maxScanned:z.number().int().min(1).max(1000000).optional()});
+const graphRequest=z.discriminatedUnion("operation",[
+  z.strictObject({operation:z.literal("neighbors"),snapshotId:id,roots:z.array(id).min(1).max(100),direction:z.enum(["out","in","both"]).optional(),depth:z.number().int().min(0).max(100).optional(),mode:mode.optional(),filter:filter.optional(),budget:budget.optional()}),
+  z.strictObject({operation:z.literal("path"),snapshotId:id,from:id,to:id,maxDepth:z.number().int().min(0).max(100).optional(),mode:mode.optional(),filter:filter.optional(),budget:budget.optional()}),
+  z.strictObject({operation:z.literal("files"),snapshotId:id,mode:mode.optional(),filter:filter.optional(),budget:budget.optional()}),
+]);
+const search=z.strictObject({q:text,snapshotId:id,limit:z.coerce.number().int().min(1).max(200).optional(),cursor:text.optional(),language:language.optional()});
+const entries=z.strictObject({snapshotId:id,framework:text.optional(),entryType:text.optional(),method:text.optional(),query:text.optional(),language:language.optional(),limit:z.coerce.number().int().min(1).max(200).optional(),cursor:text.optional()});
+const diag=z.strictObject({offset:z.coerce.number().int().min(0).optional(),limit:z.coerce.number().int().min(1).max(500).optional(),severity:z.enum(["info","warning","error"]).optional()});
+const token=()=>randomBytes(32).toString("hex");
+function same(a:unknown,b:string){return typeof a==="string"&&a.length===b.length&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));}
+function sessionCookie(raw:string|undefined){const matches=(raw??"").split(";").map(x=>x.trim()).filter(x=>x.startsWith("atlas_session="));return matches.length===1?matches[0]!.slice("atlas_session=".length):undefined;}
+class ApiError extends Error{constructor(readonly status:number,readonly code:string,message:string){super(message);}}
+function exact<T>(schema:z.ZodType<T>,value:unknown):T{const p=schema.safeParse(value);if(!p.success)throw new ApiError(400,"INVALID_INPUT","Invalid request");return p.data;}
+export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string}){
+  const graph=Graph.parse(graphInput),query=new GraphQuery(graph);
+  const symbols=new Map(graph.symbols.map(s=>[s.id,s])),sources=new Map(graph.sources.map(s=>[s.fileId,s]));
+  const bootstrap=token(),session=token();let consumed=false,origin="";
+  const app=Fastify({logger:false,trustProxy:false,bodyLimit:32*1024,requestTimeout:15000,connectionTimeout:15000});
+  const snapshot=(value:string)=>{if(value!==query.snapshotId)throw new ApiError(409,"STALE_SNAPSHOT","Snapshot changed");};
+  app.addHook("onRequest",async(req,reply)=>{
+    reply.header("Cache-Control","no-store").header("X-Content-Type-Options","nosniff").header("Referrer-Policy","no-referrer")
+      .header("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+      .header("X-Frame-Options","DENY").header("Cross-Origin-Resource-Policy","same-origin");
+    if(!origin||req.headers.host!==origin.slice("http://".length))throw new ApiError(403,"HOST_REJECTED","Invalid host");
+    if(req.headers.origin!==undefined&&req.headers.origin!==origin)throw new ApiError(403,"ORIGIN_REJECTED","Invalid origin");
+    if(req.headers["sec-fetch-site"]==="cross-site"||req.headers["sec-fetch-site"]==="same-site")throw new ApiError(403,"ORIGIN_REJECTED","Cross-origin requests denied");
+    if(req.method!=="GET"&&req.method!=="HEAD"){
+      if(req.headers.origin!==origin||req.headers["x-atlas-csrf"]!=="1")throw new ApiError(403,"CSRF_REJECTED","Invalid request origin or CSRF header");
+    }
+    if(req.url==="/"&&(req.method==="GET"||req.method==="HEAD"))return;
+    if(req.url==="/v1/session"&&req.method==="POST")return;
+    if(!same(sessionCookie(req.headers.cookie),session))throw new ApiError(401,"SESSION_REQUIRED","Local session required");
+  });
+  app.setErrorHandler((err,_req,reply)=>{
+    if(err instanceof ApiError)return reply.code(err.status).send({error:{code:err.code,message:err.message}});
+    if(err instanceof QueryError)return reply.code(400).send({error:{code:"INVALID_QUERY",message:err.message}});
+    const status=err&&typeof err==="object"&&"statusCode" in err&&typeof err.statusCode==="number"?err.statusCode:500; if(status===413)return reply.code(413).send({error:{code:"BODY_LIMIT",message:"Request too large"}});
+    if(status>=400&&status<500)return reply.code(status).send({error:{code:"INVALID_REQUEST",message:"Invalid request"}});
+    return reply.code(500).send({error:{code:"INTERNAL_ERROR",message:"Local API failed"}});
+  });
+  app.setNotFoundHandler((_req,reply)=>reply.code(404).send({error:{code:"NOT_FOUND",message:"Unknown endpoint"}}));
+  app.get("/",async(_req,reply)=>reply.type("text/html; charset=utf-8").send("<!doctype html><html lang='en'><title>CodeFlow Atlas</title><h1>CodeFlow Atlas</h1><p>Local API preview. Browser interface arrives in the next milestone.</p></html>"));
+  app.post("/v1/session",async(req,reply)=>{
+    const body=exact(z.strictObject({token:z.string().length(64)}),req.body);
+    if(consumed||!same(body.token,bootstrap))throw new ApiError(401,"BOOTSTRAP_REJECTED","Invalid or consumed bootstrap");
+    consumed=true;
+    return reply.header("Set-Cookie","atlas_session="+session+"; HttpOnly; SameSite=Strict; Path=/").send({ok:true});
+  });
+  app.get("/v1/workspaces/current",async()=>({name:options.workspaceName,snapshot:graph.snapshot,counts:{symbols:graph.symbols.length,edges:graph.edges.length,entries:graph.symbols.filter(s=>s.kind==="entry").length}}));
+  app.get("/v1/search",async req=>{
+    const {q,snapshotId,...opts}=exact(search,req.query);snapshot(snapshotId);
+    return query.search(q,opts as Parameters<GraphQuery["search"]>[1]);
+  });
+  app.get("/v1/entries",async req=>{
+    const {snapshotId,language:lang,...opts}=exact(entries,req.query);snapshot(snapshotId);
+    return query.entries({...opts,...(lang?{filter:{languages:[lang]}}:{})} as Parameters<GraphQuery["entries"]>[0]);
+  });
+  app.post("/v1/graph/query",async req=>{
+    const body=exact(graphRequest,req.body);snapshot(body.snapshotId);
+    if(body.operation==="neighbors"){const {operation,snapshotId,roots,...opts}=body;void operation;void snapshotId;return query.neighbors(roots,opts as Parameters<GraphQuery["neighbors"]>[1]);}
+    if(body.operation==="path"){const {operation,snapshotId,from,to,...opts}=body;void operation;void snapshotId;return query.path(from,to,opts as Parameters<GraphQuery["path"]>[2]);}
+    const {operation,snapshotId,...opts}=body;void operation;void snapshotId;return query.fileGraph(opts as Parameters<GraphQuery["fileGraph"]>[0]);
+  });
+  app.get("/v1/snapshots/:id/diagnostics",async req=>{
+    snapshot(exact(z.strictObject({id}),req.params).id);
+    return query.diagnostics(exact(diag,req.query) as Parameters<GraphQuery["diagnostics"]>[0]);
+  });
+  app.get("/v1/symbols/:id",async req=>{
+    const params=exact(z.strictObject({id}),req.params),q=exact(z.strictObject({snapshotId:id}),req.query);snapshot(q.snapshotId);
+    const symbol=symbols.get(params.id);if(!symbol)throw new ApiError(404,"NOT_FOUND","Unknown symbol");
+    return {snapshotId:query.snapshotId,symbol,source:sources.get(symbol.fileId)};
+  });
+  app.get("/v1/symbols/:id/cfg",async req=>{
+    const params=exact(z.strictObject({id}),req.params),q=exact(z.strictObject({snapshotId:id}),req.query);snapshot(q.snapshotId);return query.cfg(params.id);
+  });
+  app.get("/v1/source/:fileId",async req=>{
+    const {fileId}=exact(z.strictObject({fileId:id}),req.params),q=exact(z.strictObject({snapshotId:id}),req.query);snapshot(q.snapshotId);
+    const source=sources.get(fileId);if(!source)throw new ApiError(404,"NOT_FOUND","Unknown indexed file");
+    if(!options.readSource)throw new ApiError(503,"SOURCE_UNAVAILABLE","Source reader unavailable");
+    try{return {snapshotId:query.snapshotId,source,text:options.readSource(source)};}
+    catch{throw new ApiError(409,"STALE_SOURCE","Source changed, unreadable or no longer safe; reindex required");}
+  });
+  origin=await app.listen({host:"127.0.0.1",port:options.port??0});
+  return {origin,launchUrl:origin+"/#bootstrap="+bootstrap,close:()=>app.close()};
+}

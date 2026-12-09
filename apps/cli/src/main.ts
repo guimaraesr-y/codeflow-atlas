@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { schemaVersion } from "@codeflow/contracts";
 
-const help = "CodeFlow Atlas 0.1.0 (static index preview)\nUsage: codeflow doctor [--json] | index <path> [--json] [--cache <directory>] [--full] | --help | --version\nJS/TS/Python indexing is experimental; local control-flow is experimental; search, flow, path, cfg, files, entries and diagnostics available with --workspace <path>; optional SQLite cache outside workspace: --cache <directory> (existing directory).";
+const help = "CodeFlow Atlas 0.1.0 (static index preview)\nUsage: codeflow doctor [--json] | index <path> [--json] [--cache <directory>] [--full] | open <path> [--cache <directory>] | --help | --version\nJS/TS/Python indexing is experimental; local control-flow is experimental; search, flow, path, cfg, files, entries and diagnostics available with --workspace <path>; optional SQLite cache outside workspace: --cache <directory> (existing directory).";
 async function run(args: string[]): Promise<number> {
   if (args.length === 0 || (args.length === 1 && args[0] === "--help")) { console.log(help); return 0; }
   if (args.length === 1 && args[0] === "--version") { console.log("0.1.0"); return 0; }
@@ -14,6 +14,23 @@ async function run(args: string[]): Promise<number> {
     const result = {status,schemaVersion,node:process.versions.node,nodeSupported,python,platform:process.platform,stage:"static-index-preview"};
     console.log(args[1] === "--json" ? JSON.stringify(result) : Object.entries(result).map(([k,v]) => k + ": " + String(v)).join("\n"));
     return status === "ok" ? 0 : 4;
+  }
+  if(args[0]==="open"){
+    const workspace=args[1];
+    if(!workspace||workspace.startsWith("--")||(args.length!==2&&(args.length!==4||args[2]!=="--cache"||!args[3]||args[3].startsWith("--")))){console.error("Usage: codeflow open <path> [--cache <directory>]");return 2;}
+    try{
+      const {realpathSync,lstatSync}=await import("node:fs"),{basename}=await import("node:path");
+      if(lstatSync(workspace).isSymbolicLink())throw new Error("Unsafe root");
+      const root=realpathSync(workspace);
+      const {loadGraph}=await import("./snapshot.js"),{readIndexedSource}=await import("@codeflow/core"),{startServer}=await import("@codeflow/server");
+      const graph=await loadGraph(root,args[3]?{cache:args[3]}:{});
+      const server=await startServer(graph,{workspaceName:basename(root),readSource:source=>readIndexedSource(root,source)});
+      console.log("Local session URL (single-use; keep private): "+server.launchUrl);
+      console.log("Press Ctrl+C to close.");
+      const close=()=>{void server.close().catch(()=>{process.exitCode=3;});};
+      process.once("SIGINT",close);process.once("SIGTERM",close);
+      return 0;
+    }catch{console.error("Local server failed to start.");return 3;}
   }
   if(args[0]==="index"){
     const workspace=args[1];let cache:string|undefined,full=false,json=false;
