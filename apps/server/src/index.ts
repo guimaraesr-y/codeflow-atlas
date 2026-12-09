@@ -3,7 +3,7 @@ import {randomBytes,timingSafeEqual} from "node:crypto";
 import {readFileSync,readdirSync,lstatSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {join} from "node:path";
-import {Graph,EdgeKind,Resolution,type Source} from "@codeflow/contracts";
+import {Graph,EdgeKind,Resolution,PortableView,type StoredView,type Source} from "@codeflow/contracts";
 import {GraphQuery,QueryError} from "@codeflow/query";
 import {z} from "zod";
 
@@ -18,10 +18,6 @@ const graphRequest=z.discriminatedUnion("operation",[
   z.strictObject({operation:z.literal("path"),snapshotId:id,from:id,to:id,maxDepth:z.number().int().min(0).max(100).optional(),mode:mode.optional(),filter:filter.optional(),budget:budget.optional()}),
   z.strictObject({operation:z.literal("files"),snapshotId:id,mode:mode.optional(),filter:filter.optional(),budget:budget.optional()}),
 ]);
-const portableView=z.strictObject({schemaVersion:z.literal(1),name:z.string().trim().min(1).max(120),snapshotId:id,root:id.nullable(),
-  mode,direction:z.enum(["out","in","both"]),depth:z.number().int().min(1).max(6),filter:filter.omit({edgeKinds:true}),
-  fileGraph:z.boolean(),fileMode:mode,pathPair:z.strictObject({from:id,to:id}).nullable(),pathDepth:z.number().int().min(1).max(100),
-  cfgOwnerId:id.nullable(),groupMode:z.enum(["none","file","directory"])});
 const search=z.strictObject({q:text,snapshotId:id,limit:z.coerce.number().int().min(1).max(200).optional(),cursor:text.optional(),language:language.optional()});
 const entries=z.strictObject({snapshotId:id,framework:text.optional(),entryType:text.optional(),method:text.optional(),query:text.optional(),language:language.optional(),limit:z.coerce.number().int().min(1).max(200).optional(),cursor:text.optional()});
 const page=z.strictObject({snapshotId:id,offset:z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),limit:z.coerce.number().int().min(1).max(200).optional()});
@@ -62,7 +58,7 @@ function graphState(graphInput:Graph){
 }
 type JobStatus="running"|"cancelling"|"cancelled"|"completed"|"failed";
 type Job={id:string;status:JobStatus;startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
-export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:()=>Promise<Graph>}){
+export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:()=>Promise<Graph>;views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
   let {graph,query,symbols,sources,fileSymbols,files}=graphState(graphInput);
   let job:Job|null=null,closing=false;
   const active=()=>job?.status==="running"||job?.status==="cancelling";
@@ -111,7 +107,7 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     consumed=true;
     return reply.header("Set-Cookie","atlas_session="+session+"; HttpOnly; SameSite=Strict; Path=/").send({ok:true});
   });
-  app.get("/v1/workspaces/current",async()=>({name:options.workspaceName,snapshot:graph.snapshot,capabilities:{reindex:!!options.reindex},counts:{symbols:graph.symbols.length,edges:graph.edges.length,entries:graph.symbols.filter(s=>s.kind==="entry").length}}));
+  app.get("/v1/workspaces/current",async()=>({name:options.workspaceName,snapshot:graph.snapshot,capabilities:{reindex:!!options.reindex,savedViews:!!options.views},counts:{symbols:graph.symbols.length,edges:graph.edges.length,entries:graph.symbols.filter(s=>s.kind==="entry").length}}));
   app.get("/v1/jobs/current",async()=>({job:job?{...job}:null}));
   app.post("/v1/jobs/reindex",async(req,reply)=>{
     const body=exact(z.strictObject({snapshotId:id}),req.body);snapshot(body.snapshotId);
@@ -157,8 +153,8 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     const {snapshotId,language:lang,...opts}=exact(entries,req.query);snapshot(snapshotId);
     return query.entries({...opts,...(lang?{filter:{languages:[lang]}}:{})} as Parameters<GraphQuery["entries"]>[0]);
   });
-  app.post("/v1/views/validate",async req=>{
-    const view=exact(portableView,req.body);snapshot(view.snapshotId);
+  const validateView=(view:PortableView)=>{
+    snapshot(view.snapshotId);
     if(Number(view.fileGraph)+Number(!!view.pathPair)+Number(!!view.cfgOwnerId)>1||(!view.fileGraph&&!view.root))
       throw new ApiError(400,"INVALID_VIEW","Invalid view mode");
     const lookup=(key:string)=>{
@@ -178,6 +174,23 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     else query.neighbors([view.root!],{...opts,direction:view.direction,depth:view.depth});
     return {name:view.name,groupMode:view.groupMode,recipe:{snapshotId:view.snapshotId,root:view.root,mode:view.mode,direction:view.direction,
       depth:view.depth,filter:view.filter,fileGraph:view.fileGraph,fileMode:view.fileMode,pathPair,pathDepth:view.pathDepth,cfgOwner}};
+  };
+  app.post("/v1/views/validate",async req=>validateView(exact(PortableView,req.body)));
+  app.get("/v1/views",async()=>{
+    if(!options.views)throw new ApiError(503,"VIEWS_UNAVAILABLE","Open with --cache to persist saved views");
+    return {items:options.views.list()};
+  });
+  app.post("/v1/views/save",async(req,reply)=>{
+    if(!options.views)throw new ApiError(503,"VIEWS_UNAVAILABLE","Open with --cache to persist saved views");
+    const view=exact(PortableView,req.body);validateView(view);
+    return reply.code(201).send({item:options.views.save(view)});
+  });
+  app.post("/v1/views/:viewId/delete",async req=>{
+    if(!options.views)throw new ApiError(503,"VIEWS_UNAVAILABLE","Open with --cache to persist saved views");
+    exact(z.strictObject({}),req.body);
+    const {viewId}=exact(z.strictObject({viewId:z.uuid()}),req.params);
+    if(!options.views.delete(viewId))throw new ApiError(404,"NOT_FOUND","Unknown saved view");
+    return {ok:true};
   });
   app.post("/v1/graph/query",async req=>{
     const body=exact(graphRequest,req.body);snapshot(body.snapshotId);

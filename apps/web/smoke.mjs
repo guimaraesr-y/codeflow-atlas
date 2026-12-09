@@ -7,6 +7,7 @@ import {tmpdir} from "node:os";
 import {indexWorkspace,readIndexedSource} from "@codeflow/core";
 import {startServer} from "@codeflow/server";
 import {reindexWorkspace} from "../cli/dist/reindex.js";
+import {persistentViews} from "../cli/dist/view-store.js";
 
 const repo=realpathSync(mkdtempSync(join(tmpdir(),"atlas-ui-smoke-")));
 let server,browser;
@@ -112,9 +113,10 @@ const mixed=realpathSync(fileURLToPath(new URL("../../fixtures/mixed/",import.me
 const mixedGraph=indexWorkspace(mixed);
 assert.equal(mixedGraph.sources.length,3);
 assert.equal(mixedGraph.symbols.filter(s=>s.kind==="entry").length,0);
+const viewCache=mkdtempSync(join(tmpdir(),"atlas-view-cache-"));
 let mixedServer,mixedBrowser;
 try{
-  mixedServer=await startServer(mixedGraph,{workspaceName:"mixed",readSource:s=>readIndexedSource(mixed,s)});
+  mixedServer=await startServer(mixedGraph,{workspaceName:"mixed",readSource:s=>readIndexedSource(mixed,s),views:persistentViews(mixed,viewCache)});
   mixedBrowser=await chromium.launch({channel:process.env.ATLAS_BROWSER_CHANNEL||"msedge",headless:true});
   const page=await mixedBrowser.newPage({viewport:{width:1280,height:720}});
   const errors=[],external=[];
@@ -183,6 +185,12 @@ try{
   };
   await page.getByPlaceholder("Optional name").fill("Receipt flow");
   const saved=await capture("Save view file"),view=JSON.parse(saved);assert.equal(view.name,"Receipt flow");
+  await page.getByRole("button",{name:"Save in SQLite",exact:true}).click();
+  await page.getByText("View saved in SQLite.",{exact:true}).waitFor();
+  assert.equal(persistentViews(mixed,viewCache).list().length,1);
+  await page.getByRole("button",{name:"Delete saved view Receipt flow",exact:true}).click();
+  await page.getByText("Saved view deleted.",{exact:true}).waitFor();
+  assert.equal(persistentViews(mixed,viewCache).list().length,0);
   const json=JSON.parse(await capture("Export JSON"));assert.equal(json.format,"atlas-diagram");assert.equal(json.nodes.length,2);assert.ok(json.edges[0].evidence.length);
   assert.match(await capture("Export Mermaid"),/^flowchart LR/);
   const svg=await capture("Export SVG");assert.match(svg,/^<svg xmlns=/);assert.ok(!svg.includes("<script"));
@@ -225,7 +233,7 @@ try{
   await page.getByRole("button",{name:"Files",exact:true}).click();
   await page.getByText("3 indexed files",{exact:true}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-  console.log(JSON.stringify({mixedFixture:true,portableViews:true,diagramExports:true,history:true,grouping:true,graphFilters:true,fileGraph:true,fileGraphEvidence:true,fileGraphEmpty:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
+  console.log(JSON.stringify({mixedFixture:true,sqliteViews:true,portableViews:true,diagramExports:true,history:true,grouping:true,graphFilters:true,fileGraph:true,fileGraphEvidence:true,fileGraphEmpty:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
   if(process.env.ATLAS_SMOKE_SCREENSHOTS){
     await page.locator(".file-toggle").filter({hasText:"src/orders.ts"}).click();
     await page.locator(".file-symbol").filter({hasText:"createOrder"}).click();
@@ -236,4 +244,5 @@ try{
 }finally{
   await mixedBrowser?.close();
   await mixedServer?.close();
+  rmSync(viewCache,{recursive:true,force:true});
 }
