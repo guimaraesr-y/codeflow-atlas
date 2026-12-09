@@ -6,6 +6,7 @@ import type {GraphQuery,QueryMode,Direction} from "@codeflow/query";
 import "@xyflow/react/dist/style.css";
 import "./style.css";
 import type {Point,LayoutRequest,LayoutResponse} from "./layout.worker";
+import {downloadText,exportDiagram} from "./export-view";
 
 type Workspace={name:string;snapshot:Graph["snapshot"];capabilities?:{reindex:boolean};counts:{symbols:number;edges:number;entries:number}};
 type IndexJob={id:string;status:"running"|"cancelling"|"cancelled"|"completed"|"failed";startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
@@ -216,6 +217,8 @@ function App(){
   const [results,setResults]=useState<Results|null>(null),[root,setRoot]=useState<string|null>(null),[selected,setSelected]=useState<string|null>(null);
   const [mode,setMode]=useState<QueryMode>("calls"),[direction,setDirection]=useState<Direction>("out"),[depth,setDepth]=useState(2);
   const [flow,setFlow]=useState<DisplayGraph|null>(null),[busy,setBusy]=useState(false),[listBusy,setListBusy]=useState(false);
+  const [viewName,setViewName]=useState(""),[viewError,setViewError]=useState(""),[viewBusy,setViewBusy]=useState(false);
+  const viewInput=useRef<HTMLInputElement>(null);
   const [navigation,setNavigation]=useState<NavigationHistory>(emptyHistory);
   const [groupMode,setGroupMode]=useState<GroupMode>("none");
   const [graphFilter,setGraphFilter]=useState<GraphFilter>(emptyFilter),[filterOpen,setFilterOpen]=useState(false);
@@ -284,7 +287,7 @@ function App(){
             setFlow(null);setRoot(null);setSelected(null);setSelectedEdge(null);setSourceRequest(null);
             setCfgOwner(null);setCfgStatus("");setPathStart(null);setPathPair(null);setPathStatus("");setFileGraphActive(false);
             setResults(null);setQuery("");setSubmitted("");setListError("");setFlowError("");setBusy(false);setListBusy(false);
-            setArrangement(null);setNavigation(emptyHistory);setGroupMode("none");setGraphFilter(emptyFilter);setFilterOpen(false);setTab(next.counts.entries?"entries":"files");setWorkspace(next);
+            setArrangement(null);setNavigation(emptyHistory);setViewError("");setViewName("");setGroupMode("none");setGraphFilter(emptyFilter);setFilterOpen(false);setTab(next.counts.entries?"entries":"files");setWorkspace(next);
           }
         }
       }catch(e){if(!isAbort(e)&&epoch===jobEpoch.current)setJobError(fail(e));}
@@ -370,6 +373,42 @@ function App(){
     setFileGraphActive(recipe.fileGraph);setFileMode(recipe.fileMode);setPathPair(recipe.pathPair);setPathStart(recipe.pathPair?.from??null);
     setPathDepth(recipe.pathDepth);setCfgOwner(recipe.cfgOwner);setGroupMode("none");
   };
+  const currentRecipe=navigation.items[navigation.index]?.recipe;
+  const canSave=!!flow&&!busy&&!flowError&&currentRecipe?.snapshotId===workspace?.snapshot.id;
+  function saveView(){
+    if(!canSave||!currentRecipe)return;
+    const {pathPair,cfgOwner,...rest}=currentRecipe;
+    const name=viewName.trim().slice(0,120)||navigation.items[navigation.index]?.label.slice(0,120)||"Atlas view";
+    downloadText("atlas-view.json","application/json",JSON.stringify({schemaVersion:1,name,...rest,
+      pathPair:pathPair?{from:pathPair.from.id,to:pathPair.to.id}:null,cfgOwnerId:cfgOwner?.symbol.id??null,groupMode},null,2));
+  }
+  async function loadView(file:File){
+    if(viewBusy)return;
+    setViewBusy(true);setViewError("");
+    try{
+      if(file.size>24*1024)throw new Error("View file exceeds 24 KiB.");
+      const value:unknown=JSON.parse(await file.text());
+      const result=await api<{name:string;groupMode:GroupMode;recipe:ViewRecipe}>("/v1/views/validate",undefined,value);
+      if(result.recipe.snapshotId!==workspace?.snapshot.id)throw new Error("Saved view belongs to another snapshot.");
+      restoreRecipe(result.recipe);setGroupMode(result.groupMode);setViewName(result.name);
+    }catch(e){setViewError(fail(e));}
+    finally{setViewBusy(false);}
+  }
+  function exportCurrent(format:"json"|"mermaid"|"svg"){
+    if(!canSave||!visibleFlow||!display||!workspace)return;
+    try{
+      const nodes=visibleFlow.nodes.map((n,i)=>({id:n.id,label:name(n),kind:n.group?n.group.mode+" group":"kind" in n.node?n.node.kind:"file",
+        path:n.group?n.group.label:n.source?.relativePath??"",line:"span" in n.node&&n.node.span?n.node.span.start.line:null,
+        x:display.nodes[i]!.position.x,y:display.nodes[i]!.position.y,
+        ...(n.group?{members:n.group.members.map(m=>m.id),internalCount:n.group.internalCount}:{})}));
+      const edges=visibleFlow.edges.map(e=>({id:e.id,fromId:e.fromId,toId:e.toId,kind:e.kind,resolution:e.resolution,evidence:e.evidence,
+        ...(e.candidateGroupId?{candidateGroupId:e.candidateGroupId}:{}),...(typeof e.attributes.occurrences==="number"?{occurrences:e.attributes.occurrences}:{}),
+        ...(typeof e.attributes.evidenceCount==="number"?{evidenceCount:e.attributes.evidenceCount}:{})}));
+      exportDiagram(format,{snapshotId:workspace.snapshot.id,status:workspace.snapshot.status,grouping:cfgOwner||pathPair?"none":groupMode,
+        truncated:visibleFlow.truncated,truncationReason:visibleFlow.truncationReason,nodes,edges});
+      setViewError("");
+    }catch(e){setViewError(fail(e));}
+  }
   const navigate=(index:number)=>{
     const entry=navigation.items[index];
     if(!entry||entry.recipe.snapshotId!==workspace?.snapshot.id||index===navigation.index)return;
@@ -429,6 +468,7 @@ function App(){
           <label>Direction<select value={direction} onChange={e=>setDirection(e.target.value as Direction)}><option value="out">Outgoing</option><option value="in">Incoming</option><option value="both">Both</option></select></label>
           <label>Depth<select value={depth} onChange={e=>setDepth(Number(e.target.value))}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>}</div>
         <div className="history-strip"><button aria-label="Previous graph" disabled={busy||navigation.index<=0} onClick={()=>navigate(navigation.index-1)}>← Back</button><button aria-label="Next graph" disabled={busy||navigation.index>=navigation.items.length-1} onClick={()=>navigate(navigation.index+1)}>Forward →</button><label>History <select aria-label="Graph history" disabled={busy||!navigation.items.length} value={navigation.index} onChange={e=>navigate(Number(e.target.value))}>{!navigation.items.length&&<option value={-1}>No views yet</option>}{navigation.items.map((item,i)=><option key={i} value={i}>{i+1}. {item.label.slice(0,100)}</option>)}</select></label></div>
+        <details className="view-tools"><summary>Saved views &amp; export</summary><div className="view-tools-row"><label>View name <input value={viewName} maxLength={120} placeholder="Optional name" onChange={e=>setViewName(e.target.value)}/></label><button disabled={!canSave} onClick={saveView}>Save view file</button><button disabled={viewBusy||busy} onClick={()=>viewInput.current?.click()}>Open view file</button><input ref={viewInput} type="file" accept=".json,application/json" aria-label="Saved view file" hidden onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void loadView(file);}}/><button disabled={!canSave} onClick={()=>exportCurrent("json")}>Export JSON</button><button disabled={!canSave} onClick={()=>exportCurrent("mermaid")}>Export Mermaid</button><button disabled={!canSave} onClick={()=>exportCurrent("svg")}>Export SVG</button></div><p className="muted">View files reopen only in the same snapshot. Diagram exports include paths, labels and provenance; keep them private.</p>{viewError&&<p role="alert" className="notice">{viewError}</p>}</details>
         {!cfgOwner&&<div className="filter-strip">{!pathPair&&<label>Group by <select aria-label="Group by" value={groupMode} onChange={e=>changeGrouping(e.target.value as GroupMode)}><option value="none">None</option><option value="file">File</option><option value="directory">Directory</option></select></label>}<button aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}>Graph filters{activeFilter?" · active":""}</button>{activeFilter&&<button onClick={()=>applyGraphFilter(emptyFilter)}>Clear filters</button>}</div>}
         {!cfgOwner&&filterOpen&&<GraphFilters key={JSON.stringify(graphFilter)} value={graphFilter} onApply={applyGraphFilter}/>}
         {(pathStart||pathPair)&&<div className="path-bar"><div><span className="kind">PATH START</span><strong title={(pathPair?.from??pathStart)?.path}>{(pathPair?.from??pathStart)?.label}</strong></div>{pathPair?<><span aria-hidden="true">→</span><div><span className="kind">DESTINATION</span><strong title={pathPair.to.path}>{pathPair.to.label}</strong></div></>:<p className="muted">Select a destination symbol, then choose Find path.</p>}<button onClick={()=>{setPathStart(null);if(pathPair)closePath();}}>Clear path</button></div>}

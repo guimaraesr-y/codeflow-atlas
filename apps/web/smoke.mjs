@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {chromium} from "playwright-core";
-import {mkdtempSync,writeFileSync,rmSync,realpathSync} from "node:fs";
+import {mkdtempSync,writeFileSync,rmSync,realpathSync,readFileSync} from "node:fs";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {tmpdir} from "node:os";
@@ -176,10 +176,27 @@ try{
   await page.locator(".file-toggle").filter({hasText:"python/worker.py"}).click();
   await page.locator(".file-symbol").filter({hasText:"send_receipt"}).click();
   await page.locator(".toolbar h1").getByText("send_receipt",{exact:true}).waitFor();
+  await page.getByText("Saved views & export",{exact:true}).click();
+  const capture=async(name)=>{
+    const download=page.waitForEvent("download");await page.getByRole("button",{name,exact:true}).click();
+    const result=await download;return readFileSync(await result.path(),"utf8");
+  };
+  await page.getByPlaceholder("Optional name").fill("Receipt flow");
+  const saved=await capture("Save view file"),view=JSON.parse(saved);assert.equal(view.name,"Receipt flow");
+  const json=JSON.parse(await capture("Export JSON"));assert.equal(json.format,"atlas-diagram");assert.equal(json.nodes.length,2);assert.ok(json.edges[0].evidence.length);
+  assert.match(await capture("Export Mermaid"),/^flowchart LR/);
+  const svg=await capture("Export SVG");assert.match(svg,/^<svg xmlns=/);assert.ok(!svg.includes("<script"));
+  await page.getByLabel("Saved view file").setInputFiles({name:"old.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({...view,snapshotId:"old"}))});
+  await page.getByRole("alert").filter({hasText:"Snapshot changed"}).waitFor();
   await page.getByRole("button",{name:"Previous graph",exact:true}).click();
   await page.locator(".toolbar h1").getByText("createOrder",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Next graph",exact:true}).click();
   await page.locator(".toolbar h1").getByText("send_receipt",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Previous graph",exact:true}).click();
+  await page.locator(".toolbar h1").getByText("createOrder",{exact:true}).waitFor();
+  await page.getByLabel("Saved view file").setInputFiles({name:"receipt.json",mimeType:"application/json",buffer:Buffer.from(saved)});
+  await page.locator(".toolbar h1").getByText("send_receipt",{exact:true}).waitFor();
+  await page.getByText("Saved views & export",{exact:true}).click();
   await page.getByRole("button",{name:"View control flow (CFG)",exact:true}).click();
   await page.locator(".toolbar h1").getByText("CFG · send_receipt",{exact:true}).waitFor();
   await page.locator(".react-flow__node.cfg-return").waitFor();
@@ -208,7 +225,7 @@ try{
   await page.getByRole("button",{name:"Files",exact:true}).click();
   await page.getByText("3 indexed files",{exact:true}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-  console.log(JSON.stringify({mixedFixture:true,history:true,grouping:true,graphFilters:true,fileGraph:true,fileGraphEvidence:true,fileGraphEmpty:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
+  console.log(JSON.stringify({mixedFixture:true,portableViews:true,diagramExports:true,history:true,grouping:true,graphFilters:true,fileGraph:true,fileGraphEvidence:true,fileGraphEmpty:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
   if(process.env.ATLAS_SMOKE_SCREENSHOTS){
     await page.locator(".file-toggle").filter({hasText:"src/orders.ts"}).click();
     await page.locator(".file-symbol").filter({hasText:"createOrder"}).click();

@@ -18,6 +18,10 @@ const graphRequest=z.discriminatedUnion("operation",[
   z.strictObject({operation:z.literal("path"),snapshotId:id,from:id,to:id,maxDepth:z.number().int().min(0).max(100).optional(),mode:mode.optional(),filter:filter.optional(),budget:budget.optional()}),
   z.strictObject({operation:z.literal("files"),snapshotId:id,mode:mode.optional(),filter:filter.optional(),budget:budget.optional()}),
 ]);
+const portableView=z.strictObject({schemaVersion:z.literal(1),name:z.string().trim().min(1).max(120),snapshotId:id,root:id.nullable(),
+  mode,direction:z.enum(["out","in","both"]),depth:z.number().int().min(1).max(6),filter:filter.omit({edgeKinds:true}),
+  fileGraph:z.boolean(),fileMode:mode,pathPair:z.strictObject({from:id,to:id}).nullable(),pathDepth:z.number().int().min(1).max(100),
+  cfgOwnerId:id.nullable(),groupMode:z.enum(["none","file","directory"])});
 const search=z.strictObject({q:text,snapshotId:id,limit:z.coerce.number().int().min(1).max(200).optional(),cursor:text.optional(),language:language.optional()});
 const entries=z.strictObject({snapshotId:id,framework:text.optional(),entryType:text.optional(),method:text.optional(),query:text.optional(),language:language.optional(),limit:z.coerce.number().int().min(1).max(200).optional(),cursor:text.optional()});
 const page=z.strictObject({snapshotId:id,offset:z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),limit:z.coerce.number().int().min(1).max(200).optional()});
@@ -152,6 +156,28 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
   app.get("/v1/entries",async req=>{
     const {snapshotId,language:lang,...opts}=exact(entries,req.query);snapshot(snapshotId);
     return query.entries({...opts,...(lang?{filter:{languages:[lang]}}:{})} as Parameters<GraphQuery["entries"]>[0]);
+  });
+  app.post("/v1/views/validate",async req=>{
+    const view=exact(portableView,req.body);snapshot(view.snapshotId);
+    if(Number(view.fileGraph)+Number(!!view.pathPair)+Number(!!view.cfgOwnerId)>1||(!view.fileGraph&&!view.root))
+      throw new ApiError(400,"INVALID_VIEW","Invalid view mode");
+    const lookup=(key:string)=>{
+      const symbol=symbols.get(key);if(!symbol)throw new ApiError(409,"STALE_VIEW","Saved symbol is unavailable");
+      const source=sources.get(symbol.fileId);if(!source)throw new ApiError(409,"STALE_VIEW","Saved source is unavailable");
+      return {symbol,source};
+    };
+    if(view.root)lookup(view.root);
+    const endpoint=(key:string)=>{const {symbol,source}=lookup(key);return {id:key,label:symbol.qualifiedName,path:source.relativePath};};
+    const pathPair=view.pathPair?{from:endpoint(view.pathPair.from),to:endpoint(view.pathPair.to)}:null;
+    const cfgOwner=view.cfgOwnerId?lookup(view.cfgOwnerId):null;
+    // Re-run bounded query validation; never trust names, edges or source text from a file.
+    const opts={mode:view.mode,filter:view.filter} as Parameters<GraphQuery["neighbors"]>[1];
+    if(view.fileGraph)query.fileGraph({mode:view.fileMode,filter:view.filter} as Parameters<GraphQuery["fileGraph"]>[0]);
+    else if(pathPair)query.path(pathPair.from.id,pathPair.to.id,{...opts,maxDepth:view.pathDepth});
+    else if(cfgOwner)query.cfg(cfgOwner.symbol.id);
+    else query.neighbors([view.root!],{...opts,direction:view.direction,depth:view.depth});
+    return {name:view.name,groupMode:view.groupMode,recipe:{snapshotId:view.snapshotId,root:view.root,mode:view.mode,direction:view.direction,
+      depth:view.depth,filter:view.filter,fileGraph:view.fileGraph,fileMode:view.fileMode,pathPair,pathDepth:view.pathDepth,cfgOwner}};
   });
   app.post("/v1/graph/query",async req=>{
     const body=exact(graphRequest,req.body);snapshot(body.snapshotId);

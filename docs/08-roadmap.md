@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: PRs #1–18 mergeados; #15–18 por autorização explícita do proprietário, com validação local e CI hospedado bloqueado por cobrança (sem alteração de proteções). Ciclo 7d em validação: reindexação assíncrona e publicação de snapshot completo. UI de jobs, filtros, agrupamentos, views e exportações pendentes.
+- Implementação: PRs #1–18 mergeados. PRs #19–24 empilhados: reindexação, UI de jobs, filtros, agrupamento, histórico e recortes/exportação. Validação local; CI hospedado bloqueado por cobrança. Próximos: diagnósticos/progresso por fase, acessibilidade, benchmarks e empacotamento.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.

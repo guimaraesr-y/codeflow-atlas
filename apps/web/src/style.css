@@ -22,3 +22,5 @@ button.relation{width:100%;text-align:left;background:var(--panel)}button.relati
 .filter-strip label{display:flex;gap:5px;align-items:center;font-size:11px;color:var(--muted)}.filter-strip select{font-size:11px;padding:4px 6px}
 
 .history-strip{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 16px;background:var(--panel);border-bottom:1px solid var(--line)}.history-strip button,.history-strip select{font-size:11px;padding:4px 7px}.history-strip label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted)}.history-strip select{max-width:200px}
+
+.view-tools{padding:6px 16px;background:var(--panel);border-bottom:1px solid var(--line);font-size:11px;flex-shrink:0}.view-tools summary{cursor:pointer;color:var(--muted)}.view-tools-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0}.view-tools-row button,.view-tools-row input{font-size:11px;padding:4px 7px}.view-tools-row label{display:flex;gap:5px;align-items:center}.view-tools-row input{max-width:140px}

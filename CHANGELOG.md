@@ -20,4 +20,5 @@
 - Visual CFG, directed path explorer and aggregated cross-file graph with original evidence and bounded display.
 - Asynchronous local reindex jobs with a single active job, atomic complete snapshot publication and cancellation that discards results.
 - Browser reindex job controls and graph traversal filters by confidence, language, relative path and test/boundary inclusion.
+- Reversible file/directory grouping, navigation history, portable snapshot-bound views and JSON/Mermaid/SVG graph exports.
 - Event contracts, fine-grained dependency invalidation and direct SQL queries remain future work.

@@ -51,6 +51,13 @@ test("real loopback API: one-time bootstrap, host/origin/CSRF guards and bounded
   assert.equal(search.status,200);assert.equal((await search.json() as {total:number}).total,1);
   assert.equal((await fetch(url("/v1/search?q=run&snapshotId=stale"),{headers:{Cookie}})).status,409);
   assert.equal((await fetch(url("/v1/search?q=run&snapshotId=snap1&extra=1"),{headers:{Cookie}})).status,400);
+  const view={schemaVersion:1,name:"Sample",snapshotId:"snap1",root:"a",mode:"calls",direction:"out",depth:2,filter:{},fileGraph:false,fileMode:"dependencies",pathPair:null,pathDepth:20,cfgOwnerId:null,groupMode:"file"};
+  const validated=await post("/v1/views/validate",view,{Cookie});
+  assert.equal(validated.status,200);assert.equal((await validated.json() as {recipe:{root:string}}).recipe.root,"a");
+  assert.equal((await post("/v1/views/validate",{...view,snapshotId:"old"},{Cookie})).status,409);
+  assert.equal((await post("/v1/views/validate",{...view,root:"missing"},{Cookie})).status,409);
+  assert.equal((await post("/v1/views/validate",{...view,source:"injected"},{Cookie})).status,400);
+  assert.equal((await post("/v1/views/validate",view)).status,401);
   const flow=await post("/v1/graph/query",{operation:"neighbors",snapshotId:"snap1",roots:["a"],depth:2},{Cookie});
   assert.equal(flow.status,200);assert.equal((await flow.json() as {nodes:unknown[]}).nodes.length,1);
   assert.equal((await post("/v1/graph/query",{operation:"neighbors",snapshotId:"snap1",roots:["a"],depth:101},{Cookie})).status,400);
