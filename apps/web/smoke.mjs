@@ -21,17 +21,27 @@ try{
   await page.goto(server.launchUrl);
   await page.getByRole("heading",{name:"POST /orders",exact:true}).first().waitFor();
   await page.locator(".react-flow__node").first().waitFor();
+  await page.getByText("ELK layout",{exact:false}).waitFor({timeout:15000});
+  await page.getByRole("button",{name:"View code",exact:true}).click();
+  await page.getByLabel("Source code").waitFor();
+  assert.match(await page.getByLabel("Source code").innerText(),/app.post/);
+  await page.locator("button.relation").filter({hasText:"handles"}).click();
+  await page.getByRole("button",{name:"View evidence 1",exact:true}).click();
+  await page.getByLabel("Source code").waitFor();
+  assert.match(await page.locator(".inspector").innerText(),/A-07/);
   assert.ok(!new URL(page.url()).hash,"bootstrap fragment removed");
   assert.equal(await page.locator(".react-flow__node").count(),3);
   await page.getByLabel("Search symbols").fill("createOrder");
   await page.getByRole("button",{name:"Go",exact:true}).click();
   await page.locator(".result").filter({hasText:"createOrder"}).click();
   await page.locator(".graph-footer").getByText("2 nodes · 1 edges",{exact:true}).waitFor();
+  await page.getByText("ELK layout",{exact:false}).waitFor({timeout:15000});
   await page.getByRole("button",{name:"Toggle color theme"}).click();
   assert.equal(await page.locator("html").getAttribute("data-theme"),"light");
   await page.setViewportSize({width:1920,height:1080});
   await page.reload();
   await page.locator(".react-flow__node").first().waitFor();
+  await page.getByText("ELK layout",{exact:false}).waitFor({timeout:15000});
   const verifyFit=async()=>{
     await page.waitForFunction(()=>{
       const canvas=document.querySelector(".canvas").getBoundingClientRect();
@@ -52,7 +62,6 @@ try{
     throw e;
   }
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-  console.log(JSON.stringify({browser:"installed Chromium",routeNodes:3,searchNodes:2,sessionReload:true,lightMode:true,mobileNoHorizontalOverflow:true,errors,externalRequests:external.length}));
   if(process.env.ATLAS_SMOKE_SCREENSHOTS){
     await page.setViewportSize({width:1280,height:720});
     await page.screenshot({path:join(process.env.ATLAS_SMOKE_SCREENSHOTS,"atlas-1280.png"),fullPage:true});
@@ -60,6 +69,11 @@ try{
     await verifyFit();
     await page.screenshot({path:join(process.env.ATLAS_SMOKE_SCREENSHOTS,"atlas-1920.png"),fullPage:true});
   }
+  writeFileSync(join(repo,"api.ts"),"// modified after snapshot");
+  await page.getByRole("button",{name:"View code",exact:true}).click();
+  await page.getByRole("alert").filter({hasText:"Source changed"}).waitFor();
+  assert.equal(await page.getByLabel("Source code").count(),0);
+  console.log(JSON.stringify({staleSourceRejected:true,browser:"installed Chromium",routeNodes:3,searchNodes:2,sessionReload:true,lightMode:true,elkLayout:true,sourceEvidence:true,mobileNoHorizontalOverflow:true,errors,externalRequests:external.length}));
 }finally{
   await browser?.close();
   await server?.close();

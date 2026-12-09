@@ -1,0 +1,7 @@
+# 22 — Layout automático e inspector (6c)
+
+ELK.js fixado, em Web Worker local, recebe exclusivamente IDs, relações e dimensões. Algoritmo layered esquerda-direita, limite 200 nós/500 arestas; timeout 8 s, cancelamento de worker obsoleto ao trocar recorte, fallback determinístico em colunas. Nenhum envio externo. Viewport recalculado ao alterar layout ou dimensão, pan/zoom interativos. Arestas usam traçado do React Flow, não os segmentos calculados pelo ELK.
+
+Inspector seleciona nó ou relação, mostra estado, regra, versão do adapter, rationale e sítio. Botão de fonte consulta somente ID indexado no snapshot atual; hash conferido pelo backend e cliente. Código renderizado como texto, com numeração e destaque do intervalo, janela de 32 linhas e até 1200 caracteres por linha; mudanças geram erro stale, não mostra fonte incorreta. Até 50 evidências na lista.
+
+Smoke real inclui worker, fonte/evidência, busca e viewport. Não entrega CFG visual, path A-B, agrupamento, histórico, reindexação/jobs, views, exportações ou auditoria WCAG completa. Ainda são pendências.
