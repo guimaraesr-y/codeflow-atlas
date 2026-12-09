@@ -143,3 +143,22 @@ test("historical reads are read-only and missing cache is not created",t=>{
     assert.throws(()=>reader.publish(graph,[]));
   }finally{reader.close();}
 });
+
+test("v1 cache migrates without losing snapshots; views survive snapshot retention",t=>{
+  const {workspace,cache}=setup(t);
+  writeFileSync(join(workspace,"a.ts"),"function a(){}");
+  let store=new GraphStore(workspace,cache);
+  const {graph}=indexWithCache(workspace,store);store.close();
+  const db=new DatabaseSync(cacheLocation(workspace,cache).path);
+  db.exec("DROP TABLE saved_views; PRAGMA user_version=1;");db.close();
+  const reader=new GraphStore(workspace,cache,{readOnly:true});assert.deepEqual(reader.latest(),graph);assert.deepEqual(reader.listViews(),[]);reader.close();
+  store=new GraphStore(workspace,cache);
+  const view={schemaVersion:1 as const,name:"First",snapshotId:graph.snapshot.id,root:graph.symbols[0]!.id,mode:"calls" as const,direction:"out" as const,depth:2,filter:{},fileGraph:false,fileMode:"dependencies" as const,pathPair:null,pathDepth:20,cfgOwnerId:null,groupMode:"none" as const};
+  const saved=store.saveView(view);assert.deepEqual(store.latest(),graph);store.close();
+  store=new GraphStore(workspace,cache);try{
+    assert.deepEqual(store.listViews(),[saved]);
+    for(let i=0;i<4;i++){writeFileSync(join(workspace,"a.ts"),"function f"+i+"(){}");indexWithCache(workspace,store);}
+    assert.equal(store.latest(graph.snapshot.id),undefined);assert.deepEqual(store.listViews(),[saved]);
+    assert.equal(store.deleteView(saved.id),true);assert.equal(store.deleteView(saved.id),false);assert.deepEqual(store.listViews(),[]);
+  }finally{store.close();}
+});
