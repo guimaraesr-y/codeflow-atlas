@@ -12,6 +12,13 @@ type Hit={symbol:SymbolNode;source:Graph["sources"][number];handlerCount?:number
 type Results={items:Hit[];total:number;cursor:string|null};
 type Flow=ReturnType<GraphQuery["neighbors"]>;
 type CFG=ReturnType<GraphQuery["cfg"]>;
+type PathResult=ReturnType<GraphQuery["path"]>;
+type PathEndpoint={id:string;label:string;path:string};
+type PathPair={from:PathEndpoint;to:PathEndpoint};
+function pathDisplay(result:PathResult):DisplayGraph{
+  return {roots:result.nodes.length?[result.from]:[],nodes:result.nodes.map((n,distance)=>({...n,distance})),
+    edges:result.edges,truncated:result.truncated,truncationReason:result.truncationReason};
+}
 type DisplayGraph=Pick<Flow,"nodes"|"edges"|"roots"|"truncated"|"truncationReason">;
 function cfgDisplay(cfg:CFG,source:Graph["sources"][number]):DisplayGraph{
   const roots=cfg.nodes.filter(n=>n.kind==="entry").map(n=>n.id);
@@ -115,11 +122,13 @@ function App(){
   const [results,setResults]=useState<Results|null>(null),[root,setRoot]=useState<string|null>(null),[selected,setSelected]=useState<string|null>(null);
   const [mode,setMode]=useState<QueryMode>("calls"),[direction,setDirection]=useState<Direction>("out"),[depth,setDepth]=useState(2);
   const [flow,setFlow]=useState<DisplayGraph|null>(null),[busy,setBusy]=useState(false),[listBusy,setListBusy]=useState(false);
+  const [pathStart,setPathStart]=useState<PathEndpoint|null>(null),[pathPair,setPathPair]=useState<PathPair|null>(null);
+  const [pathStatus,setPathStatus]=useState<PathResult["status"]|"">(""),[pathDepth,setPathDepth]=useState(20);
   const [cfgOwner,setCfgOwner]=useState<{symbol:SymbolNode;source:Graph["sources"][number]}|null>(null),[cfgStatus,setCfgStatus]=useState("");
   const [selectedEdge,setSelectedEdge]=useState<string|null>(null),[sourceRequest,setSourceRequest]=useState<SourceRequest|null>(null);
   const [arrangement,setArrangement]=useState<{flow:DisplayGraph;positions:Record<string,Point>}|null>(null),[layoutStatus,setLayoutStatus]=useState("Grid layout");
   useEffect(()=>{
-    if(!flow)return;
+    if(!flow?.nodes.length)return;
     setLayoutStatus("Arranging…");
     if(flow.nodes.length>200||flow.edges.length>500){setLayoutStatus("Grid fallback");return;}
     let active=true,worker:Worker|undefined;
@@ -170,15 +179,18 @@ function App(){
   useEffect(()=>{
     if(!workspace||!root)return;
     const controller=new AbortController();setBusy(true);setFlowError("");
-    const request=cfgOwner?api<CFG>("/v1/symbols/"+encodeURIComponent(cfgOwner.symbol.id)+"/cfg?"+new URLSearchParams({snapshotId:workspace.snapshot.id}),controller.signal).then(data=>{
+    const request=pathPair?api<PathResult>("/v1/graph/query",controller.signal,{operation:"path",snapshotId:workspace.snapshot.id,from:pathPair.from.id,to:pathPair.to.id,mode,maxDepth:pathDepth}).then(data=>{
+      if(!controller.signal.aborted)setPathStatus(data.status);
+      return pathDisplay(data);
+    }):cfgOwner?api<CFG>("/v1/symbols/"+encodeURIComponent(cfgOwner.symbol.id)+"/cfg?"+new URLSearchParams({snapshotId:workspace.snapshot.id}),controller.signal).then(data=>{
       if(!controller.signal.aborted)setCfgStatus(String(data.status));
       return cfgDisplay(data,cfgOwner.source);
     }):api<Flow>("/v1/graph/query",controller.signal,{operation:"neighbors",snapshotId:workspace.snapshot.id,roots:[root],mode,direction,depth});
     void request.then(data=>{
-      if(!controller.signal.aborted){setFlow(data);setSelected(cfgOwner?data.roots[0]??null:root);setSelectedEdge(null);setSourceRequest(null);}
+      if(!controller.signal.aborted){setFlow(data);setSelected(cfgOwner||pathPair?data.roots[0]??null:root);setSelectedEdge(null);setSourceRequest(null);}
     }).catch(e=>{if(!isAbort(e))setFlowError(fail(e));}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});
     return ()=>controller.abort();
-  },[workspace,root,mode,direction,depth,cfgOwner]);
+  },[workspace,root,mode,direction,depth,cfgOwner,pathPair,pathDepth]);
   const positions=arrangement?.flow===flow?arrangement?.positions:undefined;
   const display=useMemo(()=>flow?layout(flow,selected,positions):null,[flow,selected,positions]);
   const canvasRef=useRef<HTMLDivElement>(null);
@@ -204,10 +216,19 @@ function App(){
   const chooseNode=(id:string)=>{setSelected(id);setSelectedEdge(null);setSourceRequest(null);};
   const chooseEdge=(id:string)=>{setSelectedEdge(id);setSelected(null);setSourceRequest(null);};
   const edge=flow?.edges.find(e=>e.id===selectedEdge);
-  const open=(id:string)=>{setCfgOwner(null);setCfgStatus("");setRoot(id);chooseNode(id);};
+  const resetSpecial=()=>{setCfgOwner(null);setCfgStatus("");setPathPair(null);setPathStatus("");};
+  const open=(id:string)=>{if(id!==root||cfgOwner||pathPair)setFlow(null);resetSpecial();setRoot(id);chooseNode(id);};
+  const pathEndpoint=():PathEndpoint|null=>detail&&"qualifiedName" in detail.node&&detail.source?
+    {id:detail.id,label:detail.node.qualifiedName,path:detail.source.relativePath}:null;
+  const markStart=()=>{const endpoint=pathEndpoint();if(endpoint)setPathStart(endpoint);};
+  const findPath=()=>{
+    const endpoint=pathEndpoint();if(!endpoint||!pathStart)return;
+    setFlow(null);resetSpecial();setPathPair({from:pathStart,to:endpoint});setSelected(null);setSelectedEdge(null);setSourceRequest(null);
+  };
+  const closePath=()=>{setFlow(null);resetSpecial();setSelected(null);setSelectedEdge(null);setSourceRequest(null);};
   const openCfg=()=>{
     if(!detail?.source||!("qualifiedName" in detail.node))return;
-    setFlow(null);setCfgStatus("");setSelected(null);setSelectedEdge(null);setSourceRequest(null);
+    setFlow(null);resetSpecial();setSelected(null);setSelectedEdge(null);setSourceRequest(null);
     setCfgOwner({symbol:detail.node,source:detail.source});
   };
   const closeCfg=()=>{setFlow(null);setCfgStatus("");setCfgOwner(null);setSelected(null);setSelectedEdge(null);setSourceRequest(null);};
@@ -235,20 +256,22 @@ function App(){
           {!listBusy&&!results?.items.length&&<p className="muted empty-list">{tab==="entries"?"No framework entries found. Browse Files or search for a symbol.":"No matching symbols."}</p>}</div></>}
       </aside>
       <main className="main">
-        <div className="toolbar"><div><div className="section-label">GRAPH EXPLORER</div><h1>{cfgOwner?"CFG · "+cfgOwner.symbol.name:flow?.nodes.length?name(flow.nodes.find(n=>n.id===flow.roots[0])??flow.nodes[0]!):"Select a starting point"}</h1></div>{cfgOwner?<div className="filters"><span className="kind">CFG {cfgStatus||"loading"}</span><button onClick={closeCfg}>Back to flow</button></div>:<div className="filters">
+        <div className="toolbar"><div><div className="section-label">GRAPH EXPLORER</div><h1>{pathPair?"Path explorer":cfgOwner?"CFG · "+cfgOwner.symbol.name:flow?.nodes.length?name(flow.nodes.find(n=>n.id===flow.roots[0])??flow.nodes[0]!):"Select a starting point"}</h1></div>{pathPair?<div className="filters"><label>Mode<select value={mode} onChange={e=>{setFlow(null);setPathStatus("");setMode(e.target.value as QueryMode);}}><option value="calls">Calls</option><option value="dependencies">Dependencies</option><option value="integrations">Integrations</option></select></label><label>Max depth<select value={pathDepth} onChange={e=>{setFlow(null);setPathStatus("");setPathDepth(Number(e.target.value));}}>{[1,2,5,10,20,50,100].map(n=><option key={n} value={n}>{n}</option>)}</select></label><button onClick={closePath}>Back to flow</button></div>:cfgOwner?<div className="filters"><span className="kind">CFG {cfgStatus||"loading"}</span><button onClick={closeCfg}>Back to flow</button></div>:<div className="filters">
           <label>Mode<select value={mode} onChange={e=>setMode(e.target.value as QueryMode)}><option value="calls">Calls</option><option value="dependencies">Dependencies</option><option value="integrations">Integrations</option></select></label>
           <label>Direction<select value={direction} onChange={e=>setDirection(e.target.value as Direction)}><option value="out">Outgoing</option><option value="in">Incoming</option><option value="both">Both</option></select></label>
           <label>Depth<select value={depth} onChange={e=>setDepth(Number(e.target.value))}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>}</div>
+        {(pathStart||pathPair)&&<div className="path-bar"><div><span className="kind">PATH START</span><strong title={(pathPair?.from??pathStart)?.path}>{(pathPair?.from??pathStart)?.label}</strong></div>{pathPair?<><span aria-hidden="true">→</span><div><span className="kind">DESTINATION</span><strong title={pathPair.to.path}>{pathPair.to.label}</strong></div></>:<p className="muted">Select a destination symbol, then choose Find path.</p>}<button onClick={()=>{setPathStart(null);if(pathPair)closePath();}}>Clear path</button></div>}
         <div className="canvas" ref={canvasRef} aria-busy={busy}>
           {busy&&<span className="canvas-notice">Updating graph…</span>}{flowError&&<span className="canvas-notice error" role="alert">{flowError}</span>}
-          {display&&flow?.nodes.length?<ReactFlow key={flow.roots.join(",")+(cfgOwner?.symbol.id??mode+direction+depth)} nodes={display.nodes} edges={display.edges} onNodeClick={(_,n)=>chooseNode(n.id)} onEdgeClick={(_,e)=>chooseEdge(e.id)} viewport={viewport} onViewportChange={setViewport} minZoom={0.05} maxZoom={2.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable className={theme}><Background gap={22}/><Controls showInteractive={false}/><MiniMap pannable zoomable style={{width:140,height:88}}/></ReactFlow>:<div className="empty-canvas"><span>⌘</span><h2>{cfgOwner?"No control flow available":"Explore your code"}</h2><p>{cfgOwner?"The analyzer did not produce a CFG for this symbol.":"Browse Files, choose an entry or search for a symbol to build a bounded flow."}</p></div>}
+          {display&&flow?.nodes.length?<ReactFlow key={flow.roots.join(",")+(pathPair?pathPair.from.id+pathPair.to.id+mode+pathDepth:cfgOwner?.symbol.id??mode+direction+depth)} nodes={display.nodes} edges={display.edges} onNodeClick={(_,n)=>chooseNode(n.id)} onEdgeClick={(_,e)=>chooseEdge(e.id)} viewport={viewport} onViewportChange={setViewport} minZoom={0.05} maxZoom={2.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable className={theme}><Background gap={22}/><Controls showInteractive={false}/><MiniMap pannable zoomable style={{width:140,height:88}}/></ReactFlow>:<div className="empty-canvas"><span>⌘</span><h2>{pathPair?(busy||!pathStatus?"Finding path…":pathStatus==="truncated"?"Search budget reached":"No path within depth"):cfgOwner?"No control flow available":"Explore your code"}</h2><p>{pathPair?(pathStatus==="truncated"?"The bounded search was incomplete. No absence of a path is implied.":pathStatus==="not_found_within_depth"?"No directed path was found within the selected mode and maximum depth. Static analysis can miss dynamic relations.":"Looking for a directed static path."):cfgOwner?"The analyzer did not produce a CFG for this symbol.":"Browse Files, choose an entry or search for a symbol to build a bounded flow."}</p></div>}
         </div>
-        <div className="graph-footer"><span>{flow?flow.nodes.length+" nodes · "+flow.edges.length+" edges":"No graph selected"}</span><span>{flow?layoutStatus+" · ":""}{flow?.truncated?"Truncated: "+flow.truncationReason:"Static analysis · not a runtime trace"}</span></div>
+        <div className="graph-footer"><span>{pathPair&&pathStatus==="found"?"Path found · ":""}{flow?flow.nodes.length+" nodes · "+flow.edges.length+" edges":"No graph selected"}</span><span>{flow?layoutStatus+" · ":""}{flow?.truncated?"Truncated: "+flow.truncationReason:"Static analysis · not a runtime trace"}</span></div>
         <details className="node-list"><summary>Text alternative — graph nodes</summary>{flow?.nodes.map(n=><button key={n.id} onClick={()=>chooseNode(n.id)}>{name(n)} · {n.source?.relativePath??"Boundary"}</button>)}</details>
       </main>
       <aside className="inspector" aria-label="Inspector"><div className="section-label">INSPECTOR</div>{detail?<><span className="kind">{"kind" in detail.node?detail.node.kind:"file"}</span><h2>{name(detail)}</h2><p className="path-text">{detail.source?.relativePath??"External or unresolved boundary"}{"span" in detail.node&&detail.node.span?":"+detail.node.span.start.line:""}</p>
         {"name" in detail.node&&<button className="primary" onClick={()=>open(detail.id)}>Explore from here</button>}
         {"qualifiedName" in detail.node&&["complete","partial","unavailable"].includes(String(detail.node.attributes.cfgStatus))&&<button onClick={openCfg}>View control flow (CFG)</button>}
+        {"qualifiedName" in detail.node&&!cfgOwner&&!pathPair&&<div className="path-actions"><button onClick={markStart}>Set path start</button>{pathStart&&<button onClick={findPath}>Find path to this symbol</button>}</div>}
         {"ownerSymbolId" in detail.node&&<p className="muted">Local control-flow block; not a runtime trace.</p>}
         {"reason" in detail.node&&<p className="notice">{detail.node.reason}</p>}
         {detail.source&&"span" in detail.node&&detail.node.span&&<button onClick={()=>{if(detail.source&&"span" in detail.node&&detail.node.span)setSourceRequest({fileId:detail.source.fileId,span:detail.node.span,hash:detail.source.contentHash});}}>View code</button>}
