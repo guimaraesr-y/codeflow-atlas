@@ -60,6 +60,18 @@ function fileDisplay(result:FileGraph):DisplayGraph{
 }
 type PathEndpoint={id:string;label:string;path:string};
 type PathPair={from:PathEndpoint;to:PathEndpoint};
+type ViewRecipe={snapshotId:string;root:string|null;mode:QueryMode;direction:Direction;depth:number;filter:GraphFilter;
+  fileGraph:boolean;fileMode:QueryMode;pathPair:PathPair|null;pathDepth:number;
+  cfgOwner:{symbol:SymbolNode;source:Graph["sources"][number]}|null};
+type HistoryEntry={recipe:ViewRecipe;label:string};
+type NavigationHistory={items:HistoryEntry[];index:number};
+const emptyHistory:NavigationHistory={items:[],index:-1};
+function recordHistory(history:NavigationHistory,entry:HistoryEntry):NavigationHistory{
+  const key=JSON.stringify(entry.recipe);
+  if(history.items[history.index]&&JSON.stringify(history.items[history.index]!.recipe)===key)return history;
+  const items=[...history.items.slice(0,history.index+1),entry].slice(-30);
+  return {items,index:items.length-1};
+}
 function pathDisplay(result:PathResult):DisplayGraph{
   return {roots:result.nodes.length?[result.from]:[],nodes:result.nodes.map((n,distance)=>({...n,distance})),
     edges:result.edges,truncated:result.truncated,truncationReason:result.truncationReason};
@@ -204,6 +216,7 @@ function App(){
   const [results,setResults]=useState<Results|null>(null),[root,setRoot]=useState<string|null>(null),[selected,setSelected]=useState<string|null>(null);
   const [mode,setMode]=useState<QueryMode>("calls"),[direction,setDirection]=useState<Direction>("out"),[depth,setDepth]=useState(2);
   const [flow,setFlow]=useState<DisplayGraph|null>(null),[busy,setBusy]=useState(false),[listBusy,setListBusy]=useState(false);
+  const [navigation,setNavigation]=useState<NavigationHistory>(emptyHistory);
   const [groupMode,setGroupMode]=useState<GroupMode>("none");
   const [graphFilter,setGraphFilter]=useState<GraphFilter>(emptyFilter),[filterOpen,setFilterOpen]=useState(false);
   const [fileGraphActive,setFileGraphActive]=useState(false),[fileMode,setFileMode]=useState<QueryMode>("dependencies");
@@ -271,7 +284,7 @@ function App(){
             setFlow(null);setRoot(null);setSelected(null);setSelectedEdge(null);setSourceRequest(null);
             setCfgOwner(null);setCfgStatus("");setPathStart(null);setPathPair(null);setPathStatus("");setFileGraphActive(false);
             setResults(null);setQuery("");setSubmitted("");setListError("");setFlowError("");setBusy(false);setListBusy(false);
-            setArrangement(null);setGroupMode("none");setGraphFilter(emptyFilter);setFilterOpen(false);setTab(next.counts.entries?"entries":"files");setWorkspace(next);
+            setArrangement(null);setNavigation(emptyHistory);setGroupMode("none");setGraphFilter(emptyFilter);setFilterOpen(false);setTab(next.counts.entries?"entries":"files");setWorkspace(next);
           }
         }
       }catch(e){if(!isAbort(e)&&epoch===jobEpoch.current)setJobError(fail(e));}
@@ -306,6 +319,7 @@ function App(){
   useEffect(()=>{
     if(!workspace||(!root&&!fileGraphActive)){setBusy(false);return;}
     const controller=new AbortController();setBusy(true);setFlowError("");
+    const recipe:ViewRecipe={snapshotId:workspace.snapshot.id,root,mode,direction,depth,filter:graphFilter,fileGraph:fileGraphActive,fileMode,pathPair,pathDepth,cfgOwner};
     const request=fileGraphActive?api<FileGraph>("/v1/graph/query",controller.signal,{operation:"files",snapshotId:workspace.snapshot.id,mode:fileMode,filter:graphFilter}).then(fileDisplay):pathPair?api<PathResult>("/v1/graph/query",controller.signal,{operation:"path",snapshotId:workspace.snapshot.id,from:pathPair.from.id,to:pathPair.to.id,mode,maxDepth:pathDepth,filter:graphFilter}).then(data=>{
       if(!controller.signal.aborted)setPathStatus(data.status);
       return pathDisplay(data);
@@ -314,7 +328,12 @@ function App(){
       return cfgDisplay(data,cfgOwner.source);
     }):api<Flow>("/v1/graph/query",controller.signal,{operation:"neighbors",snapshotId:workspace.snapshot.id,roots:[root],mode,direction,depth,filter:graphFilter});
     void request.then(data=>{
-      if(!controller.signal.aborted){setFlow(data);setSelected(fileGraphActive?data.nodes[0]?.id??null:cfgOwner||pathPair?data.roots[0]??null:root);setSelectedEdge(null);setSourceRequest(null);}
+      if(!controller.signal.aborted){
+        setFlow(data);setSelected(fileGraphActive?data.nodes[0]?.id??null:cfgOwner||pathPair?data.roots[0]??null:root);setSelectedEdge(null);setSourceRequest(null);
+        const label=fileGraphActive?"Files · "+fileMode:cfgOwner?"CFG · "+cfgOwner.symbol.name:pathPair?pathPair.from.label+" → "+pathPair.to.label:
+          data.nodes.find(n=>n.id===root)?name(data.nodes.find(n=>n.id===root)!):"Flow";
+        setNavigation(current=>recordHistory(current,{recipe,label}));
+      }
     }).catch(e=>{if(!isAbort(e))setFlowError(fail(e));}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});
     return ()=>controller.abort();
   },[workspace,root,mode,direction,depth,cfgOwner,pathPair,pathDepth,fileGraphActive,fileMode,graphFilter]);
@@ -344,6 +363,18 @@ function App(){
   const changeGrouping=(next:GroupMode)=>{setGroupMode(next);setSelected(null);setSelectedEdge(null);setSourceRequest(null);};
   const chooseEdge=(id:string)=>{setSelectedEdge(id);setSelected(null);setSourceRequest(null);};
   const edge=visibleFlow?.edges.find(e=>e.id===selectedEdge);
+  const restoreRecipe=(recipe:ViewRecipe)=>{
+    if(recipe.snapshotId!==workspace?.snapshot.id)return;
+    setFlow(null);setSelected(null);setSelectedEdge(null);setSourceRequest(null);setFlowError("");setCfgStatus("");setPathStatus("");
+    setRoot(recipe.root);setMode(recipe.mode);setDirection(recipe.direction);setDepth(recipe.depth);setGraphFilter({...recipe.filter});
+    setFileGraphActive(recipe.fileGraph);setFileMode(recipe.fileMode);setPathPair(recipe.pathPair);setPathStart(recipe.pathPair?.from??null);
+    setPathDepth(recipe.pathDepth);setCfgOwner(recipe.cfgOwner);setGroupMode("none");
+  };
+  const navigate=(index:number)=>{
+    const entry=navigation.items[index];
+    if(!entry||entry.recipe.snapshotId!==workspace?.snapshot.id||index===navigation.index)return;
+    setNavigation(current=>({...current,index}));restoreRecipe(entry.recipe);
+  };
   const resetSpecial=()=>{setFileGraphActive(false);setCfgOwner(null);setCfgStatus("");setPathPair(null);setPathStatus("");};
   const open=(id:string)=>{if(id!==root||cfgOwner||pathPair||fileGraphActive)setFlow(null);resetSpecial();setRoot(id);chooseNode(id);};
   const pathEndpoint=():PathEndpoint|null=>detail&&"qualifiedName" in detail.node&&detail.source?
@@ -397,6 +428,7 @@ function App(){
           <label>Mode<select aria-label="Mode" value={mode} onChange={e=>setMode(e.target.value as QueryMode)}><option value="calls">Calls</option><option value="dependencies">Dependencies</option><option value="integrations">Integrations</option></select></label>
           <label>Direction<select value={direction} onChange={e=>setDirection(e.target.value as Direction)}><option value="out">Outgoing</option><option value="in">Incoming</option><option value="both">Both</option></select></label>
           <label>Depth<select value={depth} onChange={e=>setDepth(Number(e.target.value))}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>}</div>
+        <div className="history-strip"><button aria-label="Previous graph" disabled={busy||navigation.index<=0} onClick={()=>navigate(navigation.index-1)}>← Back</button><button aria-label="Next graph" disabled={busy||navigation.index>=navigation.items.length-1} onClick={()=>navigate(navigation.index+1)}>Forward →</button><label>History <select aria-label="Graph history" disabled={busy||!navigation.items.length} value={navigation.index} onChange={e=>navigate(Number(e.target.value))}>{!navigation.items.length&&<option value={-1}>No views yet</option>}{navigation.items.map((item,i)=><option key={i} value={i}>{i+1}. {item.label.slice(0,100)}</option>)}</select></label></div>
         {!cfgOwner&&<div className="filter-strip">{!pathPair&&<label>Group by <select aria-label="Group by" value={groupMode} onChange={e=>changeGrouping(e.target.value as GroupMode)}><option value="none">None</option><option value="file">File</option><option value="directory">Directory</option></select></label>}<button aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}>Graph filters{activeFilter?" · active":""}</button>{activeFilter&&<button onClick={()=>applyGraphFilter(emptyFilter)}>Clear filters</button>}</div>}
         {!cfgOwner&&filterOpen&&<GraphFilters key={JSON.stringify(graphFilter)} value={graphFilter} onApply={applyGraphFilter}/>}
         {(pathStart||pathPair)&&<div className="path-bar"><div><span className="kind">PATH START</span><strong title={(pathPair?.from??pathStart)?.path}>{(pathPair?.from??pathStart)?.label}</strong></div>{pathPair?<><span aria-hidden="true">→</span><div><span className="kind">DESTINATION</span><strong title={pathPair.to.path}>{pathPair.to.label}</strong></div></>:<p className="muted">Select a destination symbol, then choose Find path.</p>}<button onClick={()=>{setPathStart(null);if(pathPair)closePath();}}>Clear path</button></div>}
