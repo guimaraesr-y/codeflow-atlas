@@ -16,4 +16,5 @@
 - Loopback Fastify API with one-time bootstrap, session cookie, host/origin/CSRF checks, bounded snapshot queries and hash-verified indexed source reads; CLI open prints a local session URL.
 - Browser UI built with React/Vite/React Flow, one-time session bootstrap, catalog/search, graph explorer, directional modes, minimap and node inspector; same-origin static bundle.
 - ELK automatic layout in a cancellable Web Worker with bounded fallback; source and edge evidence inspector with hash verification and plain-text line preview.
+- File navigator with paginated indexed file and symbol catalogs; workspaces without framework entries open in Files by default.
 - Event contracts, fine-grained dependency invalidation and direct SQL queries remain future work.
