@@ -36,6 +36,22 @@ try{
   assert.match(await page.locator(".inspector").innerText(),/A-07/);
   assert.ok(!new URL(page.url()).hash,"bootstrap fragment removed");
   assert.equal(await page.locator(".react-flow__node").count(),3);
+  // Keyboard-only section navigation and evidence selection.
+  await page.getByRole("link",{name:"Skip to graph text alternative",exact:true}).focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(()=>document.querySelector("#graph-text")?.open===true);
+  const textEdge=page.locator("#graph-text").getByRole("button",{name:/handles.*inferred/}).first();
+  await textEdge.focus();await page.keyboard.press("Enter");
+  assert.equal(await textEdge.getAttribute("aria-pressed"),"true");
+  await page.locator("#graph-text").getByRole("link",{name:"Go to inspector",exact:true}).focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(()=>document.activeElement?.id==="graph-inspector");
+  await page.getByRole("button",{name:"View evidence 1",exact:true}).focus();
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Source code").waitFor();
+  await page.locator("#graph-text summary").click();
+  await page.evaluate(()=>history.replaceState(null,"",location.pathname));
+
   await page.getByLabel("Search symbols").fill("createOrder");
   await page.getByRole("button",{name:"Go",exact:true}).click();
   await page.locator(".result").filter({hasText:"createOrder"}).click();
@@ -115,7 +131,7 @@ try{
   await page.getByLabel("Diagnostic severity",{exact:true}).selectOption("error");
   await page.getByText("No diagnostics for this filter.",{exact:true}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-  console.log(JSON.stringify({indexPhases:true,diagnosticsUI:true,partialReindexDetails:true,reindexUI:true,reindexCancel:true,reindexReload:true,staleSourceRejected:true,browser:"installed Chromium",routeNodes:3,searchNodes:2,sessionReload:true,lightMode:true,elkLayout:true,sourceEvidence:true,mobileNoHorizontalOverflow:true,errors,externalRequests:external.length}));
+  console.log(JSON.stringify({keyboardNavigation:true,textRelations:true,indexPhases:true,diagnosticsUI:true,partialReindexDetails:true,reindexUI:true,reindexCancel:true,reindexReload:true,staleSourceRejected:true,browser:"installed Chromium",routeNodes:3,searchNodes:2,sessionReload:true,lightMode:true,elkLayout:true,sourceEvidence:true,mobileNoHorizontalOverflow:true,errors,externalRequests:external.length}));
 }finally{
   await browser?.close();
   await server?.close();
