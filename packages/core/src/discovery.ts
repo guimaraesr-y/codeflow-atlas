@@ -128,3 +128,20 @@ export function discover(input: string, limits: Partial<Limits> = {}): Discovery
   if(excludedCount) result.diagnostics.push({severity:"info",code:"EXCLUDED",message:`${excludedCount} entries excluded by default or ignore rules`,recoverable:true});
   return result;
 }
+
+// Only previously indexed file IDs are accepted by the caller. Verify source identity and current bytes.
+export function readIndexedSource(root:string,source:Source):string {
+  const segments=source.relativePath.split("/");
+  if(!segments.length||segments.some(s=>!s||s==="."||s===".."||s.includes(":")||s.includes("\\")||s.includes("\0")||excluded.has(s.toLowerCase())||secret(s)))throw new Error("Unsafe source");
+  if(lstatSync(root).isSymbolicLink()||!same(realpathSync(root),root)||source.fileId!=="file:"+sha(sha(root)+"\0"+source.relativePath))throw new Error("Workspace changed");
+  let path=root;
+  for(const s of segments.slice(0,-1)){
+    path=join(path,s);const st=lstatSync(path);
+    if(!st.isDirectory()||st.isSymbolicLink()||!same(realpathSync(path),path))throw new Error("Unsafe source directory");
+  }
+  path=join(path,segments.at(-1)!);
+  if(language(segments.at(-1)!)!==source.language||source.encoding!=="utf-8")throw new Error("Unsupported source");
+  const bytes=boundedRead(root,path,defaults.maxFileBytes);
+  if(bytes.length!==source.size||sha(bytes)!==source.contentHash)throw new Error("Stale source");
+  return new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+}

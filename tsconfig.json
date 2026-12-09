@@ -18,6 +18,9 @@
     },
     {
       "path": "packages/graph-store"
+    },
+    {
+      "path": "apps/server"
     }
   ]
 }

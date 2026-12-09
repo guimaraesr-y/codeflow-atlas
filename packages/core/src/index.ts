@@ -4,7 +4,7 @@ import {runStaticWorker,runPythonWorker,WorkerFailure} from "./worker-runner.js"
 import {discover,sha,type Limits,type InputFile,type Discovery} from "./discovery.js";
 import {findPython} from "./python-runtime.js";
 import {linkHTTP} from "./integrations.js";
-export {discover} from "./discovery.js";
+export {discover,readIndexedSource} from "./discovery.js";
 export {findPython} from "./python-runtime.js";
 
 const version="index-0.8";
