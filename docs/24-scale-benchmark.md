@@ -7,3 +7,6 @@ Windows x64, Ryzen 5 5600G, 12 threads, 28562 MiB RAM, Node v22.23.2, Python 3.1
 
 ## Search optimization (8f)
 Same 10k corpus, one run, 100 samples: search median 2.49 ms, p95 3.46 ms (baseline 11.98/18.34 ms); query construction 950.54 ms (baseline 718.98 ms). Driver peak after queries 502.20 MiB. All 10k sources parsed, 20k symbols/68k edges/50k controls. 77 tests passed including independent ranking/pagination oracle. Single-run comparison, no guarantee of identical latency in other environments.
+
+## Discovery optimization (8g)
+Windows native canonical path resolution, without caching or removing containment/identity checks. 10k one-run cold 19297.79 ms, discovery 4946 ms versus 11406 ms in 8f. All 10k parsed, identical graph counts, zero diagnostics. Search p95 2.79 ms, neighbors p95 0.12 ms, driver peak 510.41 MiB after query construction. 78 tests passed including Unicode and junction replacement regression; full Edge smoke and dependency audit passed. Linux uses unchanged resolution path. No aggregate RSS claim.

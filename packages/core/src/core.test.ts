@@ -1,7 +1,7 @@
 import {readIndexedSource} from "./discovery.js";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSync, existsSync, realpathSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { discover,indexWorkspace } from "./index.js";
@@ -419,4 +419,21 @@ test("source inspector verifies indexed identity, content hash and traversal rej
   assert.throws(()=>readIndexedSource(p,{...source,relativePath:"../a.ts"}));
   writeFileSync(file,"function b(){}");
   assert.throws(()=>readIndexedSource(p,source));
+});
+
+test("canonical path checks preserve Unicode paths and reject an indexed directory replaced by a junction",t=>{
+  const root=realpathSync(temp(t)),outside=realpathSync(temp(t));
+  const dir=join(root,"módulo com espaços"),old=join(root,"old");
+  mkdirSync(dir);const content="export function a(){}";
+  writeFileSync(join(dir,"a.ts"),content);
+  writeFileSync(join(outside,"a.ts"),content);
+  const g=indexWorkspace(root),source=g.sources.find(s=>s.relativePath==="módulo com espaços/a.ts")!;
+  assert.ok(source);assert.equal(readIndexedSource(root,source),content);
+  renameSync(dir,old);
+  symlinkSync(outside,dir,process.platform==="win32"?"junction":"dir");
+  // Even identical bytes outside the root cannot satisfy the indexed source check.
+  assert.throws(()=>readIndexedSource(root,source));
+  const result=discover(root);
+  assert.ok(result.diagnostics.some(d=>d.code==="LINK_SKIPPED"));
+  assert.ok(!result.files.some(f=>f.source.relativePath.startsWith("módulo com espaços/")));
 });

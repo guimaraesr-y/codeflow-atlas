@@ -28,10 +28,12 @@ const within = (root: string, path: string) => {
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".."+sep));
 };
 const same = (a: string,b: string) => process.platform === "win32" ? a.toLowerCase()===b.toLowerCase() : a===b;
+// Windows native resolution avoids repeated JS ancestor walks. Never memoize path checks.
+const resolveCheckedPath=process.platform==="win32"?realpathSync.native:realpathSync;
 function boundedRead(root: string, path: string, limit: number): Buffer {
   const before=lstatSync(path);
   if (!before.isFile() || before.isSymbolicLink() || before.size>limit) throw new Error("unsafe or oversized file");
-  const real=realpathSync(path);
+  const real=resolveCheckedPath(path);
   if(!within(root,real) || !same(real,path)) throw new Error("path escaped or redirected");
   const fd=openSync(path, constants.O_RDONLY | (process.platform==="win32"?0:constants.O_NOFOLLOW));
   try {
@@ -41,7 +43,7 @@ function boundedRead(root: string, path: string, limit: number): Buffer {
     let offset=0;
     while(offset<data.length) { const n=readSync(fd,data,offset,data.length-offset,null); if(!n) break; offset+=n; }
     const after=fstatSync(fd);
-    if(offset!==stat.size || after.size!==stat.size || after.mtimeMs!==stat.mtimeMs || !same(realpathSync(path),real)) throw new Error("file changed during read");
+    if(offset!==stat.size || after.size!==stat.size || after.mtimeMs!==stat.mtimeMs || !same(resolveCheckedPath(path),real)) throw new Error("file changed during read");
     return data.subarray(0,offset);
   } finally {closeSync(fd);}
 }
@@ -74,7 +76,7 @@ export function discover(input: string, limits: Partial<Limits> = {}): Discovery
     if(depth>128) {warn("DEPTH_LIMIT","Directory depth limit: "+prefix); return;}
     const entries: Dirent[]=[];
     try {
-      if(lstatSync(dir).isSymbolicLink() || !same(realpathSync(dir),dir) || !within(root,dir)) throw new Error("redirected");
+      if(lstatSync(dir).isSymbolicLink() || !same(resolveCheckedPath(dir),dir) || !within(root,dir)) throw new Error("redirected");
       const handle=opendirSync(dir);
       try {
         let entry:Dirent|null;
@@ -133,11 +135,11 @@ export function discover(input: string, limits: Partial<Limits> = {}): Discovery
 export function readIndexedSource(root:string,source:Source):string {
   const segments=source.relativePath.split("/");
   if(!segments.length||segments.some(s=>!s||s==="."||s===".."||s.includes(":")||s.includes("\\")||s.includes("\0")||excluded.has(s.toLowerCase())||secret(s)))throw new Error("Unsafe source");
-  if(lstatSync(root).isSymbolicLink()||!same(realpathSync(root),root)||source.fileId!=="file:"+sha(sha(root)+"\0"+source.relativePath))throw new Error("Workspace changed");
+  if(lstatSync(root).isSymbolicLink()||!same(resolveCheckedPath(root),root)||source.fileId!=="file:"+sha(sha(root)+"\0"+source.relativePath))throw new Error("Workspace changed");
   let path=root;
   for(const s of segments.slice(0,-1)){
     path=join(path,s);const st=lstatSync(path);
-    if(!st.isDirectory()||st.isSymbolicLink()||!same(realpathSync(path),path))throw new Error("Unsafe source directory");
+    if(!st.isDirectory()||st.isSymbolicLink()||!same(resolveCheckedPath(path),path))throw new Error("Unsafe source directory");
   }
   path=join(path,segments.at(-1)!);
   if(language(segments.at(-1)!)!==source.language||source.encoding!=="utf-8")throw new Error("Unsupported source");
