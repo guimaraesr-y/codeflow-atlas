@@ -5,3 +5,5 @@ ELK.js fixado, em Web Worker local, recebe exclusivamente IDs, relações e dime
 Inspector seleciona nó ou relação, mostra estado, regra, versão do adapter, rationale e sítio. Botão de fonte consulta somente ID indexado no snapshot atual; hash conferido pelo backend e cliente. Código renderizado como texto, com numeração e destaque do intervalo, janela de 32 linhas e até 1200 caracteres por linha; mudanças geram erro stale, não mostra fonte incorreta. Até 50 evidências na lista.
 
 Smoke real inclui worker, fonte/evidência, busca e viewport. Não entrega CFG visual, path A-B, agrupamento, histórico, reindexação/jobs, views, exportações ou auditoria WCAG completa. Ainda são pendências.
+
+7a: CFG visual por símbolo com status do analisador, branches/loops/returns/throws, rótulos true/false/exception/next, inspector e fonte existentes. Exibe até 200 blocos e 500 relações, com aviso de truncamento; blocos inalcançáveis também aparecem dentro do orçamento. Voltar restaura consulta anterior. Não é trace de execução.

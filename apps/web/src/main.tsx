@@ -11,6 +11,25 @@ type Workspace={name:string;snapshot:Graph["snapshot"];counts:{symbols:number;ed
 type Hit={symbol:SymbolNode;source:Graph["sources"][number];handlerCount?:number;unresolvedHandlers?:number};
 type Results={items:Hit[];total:number;cursor:string|null};
 type Flow=ReturnType<GraphQuery["neighbors"]>;
+type CFG=ReturnType<GraphQuery["cfg"]>;
+type DisplayGraph=Pick<Flow,"nodes"|"edges"|"roots"|"truncated"|"truncationReason">;
+function cfgDisplay(cfg:CFG,source:Graph["sources"][number]):DisplayGraph{
+  const roots=cfg.nodes.filter(n=>n.kind==="entry").map(n=>n.id);
+  const byId=new Map(cfg.nodes.map(n=>[n.id,n])),adj=new Map<string,Graph["edges"]>();
+  for(const edge of cfg.edges){const list=adj.get(edge.fromId)??[];list.push(edge);adj.set(edge.fromId,list);}
+  const distances=new Map(roots.map(id=>[id,0])),queue=[...roots];
+  for(let i=0;i<queue.length;i++){
+    const current=queue[i]!;
+    for(const edge of adj.get(current)??[])if(!distances.has(edge.toId)){distances.set(edge.toId,distances.get(current)!+1);queue.push(edge.toId);}
+  }
+  // Unreachable blocks remain visible, not silently removed.
+  const last=Math.max(0,...distances.values())+1;
+  for(const n of cfg.nodes)if(!distances.has(n.id)){distances.set(n.id,last);queue.push(n.id);}
+  const ids=queue.slice(0,200),included=new Set(ids);
+  const edges=cfg.edges.filter(e=>included.has(e.fromId)&&included.has(e.toId));
+  const truncated=ids.length<cfg.nodes.length||edges.length>500;
+  return {roots,nodes:ids.map(id=>({id,distance:distances.get(id)!,node:byId.get(id)!,source})),edges:edges.slice(0,500),truncated,truncationReason:truncated?"CFG display budget":null};
+}
 async function api<T>(path:string,signal?:AbortSignal,body?:unknown):Promise<T>{
   const response=await fetch(path,{credentials:"same-origin",...(signal?{signal}:{}),...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json","X-Atlas-CSRF":"1"},body:JSON.stringify(body)})});
   if(!response.ok){const data=await response.json().catch(()=>null) as {error?:{message?:string}}|null;throw new Error(data?.error?.message??"Request failed");}
@@ -19,16 +38,16 @@ async function api<T>(path:string,signal?:AbortSignal,body?:unknown):Promise<T>{
 const fail=(e:unknown)=>e instanceof Error?e.message:"Unexpected error";
 const isAbort=(e:unknown)=>e instanceof Error&&e.name==="AbortError";
 function name(n:Flow["nodes"][number]){return "name" in n.node?n.node.name:"label" in n.node?n.node.label:"relativePath" in n.node?n.node.relativePath:n.id;}
-function layout(flow:Flow,selected:string|null,positions?:Record<string,Point>){
+function layout(flow:DisplayGraph,selected:string|null,positions?:Record<string,Point>){
   const rows=new Map<number,number>();
   const nodes:Node[]=flow.nodes.map(n=>{
     const column=n.distance,row=rows.get(column)??0;rows.set(column,row+1);
     const kind="kind" in n.node?n.node.kind:"file";
-    return {id:n.id,position:positions?.[n.id]??{x:column*350,y:row*125},className:"atlas-node "+(flow.roots.includes(n.id)?"root-node":"")+(selected===n.id?" selected-node":""),
+    return {id:n.id,position:positions?.[n.id]??{x:column*350,y:row*125},className:"atlas-node "+("ownerSymbolId" in n.node?"cfg-"+n.node.kind+" ":"")+(flow.roots.includes(n.id)?"root-node":"")+(selected===n.id?" selected-node":""),
       data:{label:<div className="node-content"><span className="node-kind">{kind}</span><strong>{name(n)}</strong><small>{n.source?.relativePath??"Boundary"}{"span" in n.node&&n.node.span?":"+n.node.span.start.line:""}</small></div>},sourcePosition:Position.Right,targetPosition:Position.Left,draggable:false};
   });
-  const edges:Edge[]=flow.edges.map(e=>({id:e.id,source:e.fromId,target:e.toId,label:e.kind,
-    markerEnd:{type:MarkerType.ArrowClosed},style:{stroke:e.resolution==="resolved"?"#8999b3":"#c09b55",strokeWidth:1.5,...(e.resolution==="resolved"?{}:{strokeDasharray:"5 5"})}}));
+  const edges:Edge[]=flow.edges.map(e=>({id:e.id,source:e.fromId,target:e.toId,label:({"control_true":"true","control_false":"false","control_exception":"exception","control_next":"next"} as Record<string,string>)[e.kind]??e.kind,
+    markerEnd:{type:MarkerType.ArrowClosed},style:{stroke:e.kind==="control_true"?"#58b89a":e.kind==="control_false"?"#d48a88":e.kind==="control_exception"?"#d5aa67":e.resolution==="resolved"?"#8999b3":"#c09b55",strokeWidth:1.5,...(e.resolution==="resolved"?{}:{strokeDasharray:"5 5"})}}));
   return {nodes,edges};
 }
 type SourceRequest={fileId:string;span:SymbolNode["span"];hash:string};
@@ -95,9 +114,10 @@ function App(){
   const [query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[tab,setTab]=useState<"entries"|"search"|"files">("entries");
   const [results,setResults]=useState<Results|null>(null),[root,setRoot]=useState<string|null>(null),[selected,setSelected]=useState<string|null>(null);
   const [mode,setMode]=useState<QueryMode>("calls"),[direction,setDirection]=useState<Direction>("out"),[depth,setDepth]=useState(2);
-  const [flow,setFlow]=useState<Flow|null>(null),[busy,setBusy]=useState(false),[listBusy,setListBusy]=useState(false);
+  const [flow,setFlow]=useState<DisplayGraph|null>(null),[busy,setBusy]=useState(false),[listBusy,setListBusy]=useState(false);
+  const [cfgOwner,setCfgOwner]=useState<{symbol:SymbolNode;source:Graph["sources"][number]}|null>(null),[cfgStatus,setCfgStatus]=useState("");
   const [selectedEdge,setSelectedEdge]=useState<string|null>(null),[sourceRequest,setSourceRequest]=useState<SourceRequest|null>(null);
-  const [arrangement,setArrangement]=useState<{flow:Flow;positions:Record<string,Point>}|null>(null),[layoutStatus,setLayoutStatus]=useState("Grid layout");
+  const [arrangement,setArrangement]=useState<{flow:DisplayGraph;positions:Record<string,Point>}|null>(null),[layoutStatus,setLayoutStatus]=useState("Grid layout");
   useEffect(()=>{
     if(!flow)return;
     setLayoutStatus("Arranging…");
@@ -150,17 +170,21 @@ function App(){
   useEffect(()=>{
     if(!workspace||!root)return;
     const controller=new AbortController();setBusy(true);setFlowError("");
-    void api<Flow>("/v1/graph/query",controller.signal,{operation:"neighbors",snapshotId:workspace.snapshot.id,roots:[root],mode,direction,depth}).then(data=>{
-      if(!controller.signal.aborted){setFlow(data);setSelected(root);setSelectedEdge(null);setSourceRequest(null);}
+    const request=cfgOwner?api<CFG>("/v1/symbols/"+encodeURIComponent(cfgOwner.symbol.id)+"/cfg?"+new URLSearchParams({snapshotId:workspace.snapshot.id}),controller.signal).then(data=>{
+      if(!controller.signal.aborted)setCfgStatus(String(data.status));
+      return cfgDisplay(data,cfgOwner.source);
+    }):api<Flow>("/v1/graph/query",controller.signal,{operation:"neighbors",snapshotId:workspace.snapshot.id,roots:[root],mode,direction,depth});
+    void request.then(data=>{
+      if(!controller.signal.aborted){setFlow(data);setSelected(cfgOwner?data.roots[0]??null:root);setSelectedEdge(null);setSourceRequest(null);}
     }).catch(e=>{if(!isAbort(e))setFlowError(fail(e));}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});
     return ()=>controller.abort();
-  },[workspace,root,mode,direction,depth]);
+  },[workspace,root,mode,direction,depth,cfgOwner]);
   const positions=arrangement?.flow===flow?arrangement?.positions:undefined;
   const display=useMemo(()=>flow?layout(flow,selected,positions):null,[flow,selected,positions]);
   const canvasRef=useRef<HTMLDivElement>(null);
   const [viewport,setViewport]=useState<Viewport>({x:0,y:0,zoom:1});
   const bounds=useMemo(()=>{
-    if(!flow)return null;
+    if(!flow?.nodes.length)return null;
     const data=layout(flow,null,positions).nodes;
     return {minX:Math.min(...data.map(n=>n.position.x)),minY:Math.min(...data.map(n=>n.position.y)),
       maxX:Math.max(...data.map(n=>n.position.x+230)),maxY:Math.max(...data.map(n=>n.position.y+86))};
@@ -180,7 +204,13 @@ function App(){
   const chooseNode=(id:string)=>{setSelected(id);setSelectedEdge(null);setSourceRequest(null);};
   const chooseEdge=(id:string)=>{setSelectedEdge(id);setSelected(null);setSourceRequest(null);};
   const edge=flow?.edges.find(e=>e.id===selectedEdge);
-  const open=(id:string)=>{setRoot(id);chooseNode(id);};
+  const open=(id:string)=>{setCfgOwner(null);setCfgStatus("");setRoot(id);chooseNode(id);};
+  const openCfg=()=>{
+    if(!detail?.source||!("qualifiedName" in detail.node))return;
+    setFlow(null);setCfgStatus("");setSelected(null);setSelectedEdge(null);setSourceRequest(null);
+    setCfgOwner({symbol:detail.node,source:detail.source});
+  };
+  const closeCfg=()=>{setFlow(null);setCfgStatus("");setCfgOwner(null);setSelected(null);setSelectedEdge(null);setSourceRequest(null);};
   const viewFile=(source:Graph["sources"][number])=>{
     setSelected(null);setSelectedEdge(null);
     setSourceRequest({fileId:source.fileId,hash:source.contentHash,span:{start:{line:1,column:1},end:{line:1,column:1}}});
@@ -205,19 +235,21 @@ function App(){
           {!listBusy&&!results?.items.length&&<p className="muted empty-list">{tab==="entries"?"No framework entries found. Browse Files or search for a symbol.":"No matching symbols."}</p>}</div></>}
       </aside>
       <main className="main">
-        <div className="toolbar"><div><div className="section-label">GRAPH EXPLORER</div><h1>{flow?name(flow.nodes.find(n=>n.id===flow.roots[0])??flow.nodes[0]!):"Select a starting point"}</h1></div><div className="filters">
+        <div className="toolbar"><div><div className="section-label">GRAPH EXPLORER</div><h1>{cfgOwner?"CFG · "+cfgOwner.symbol.name:flow?.nodes.length?name(flow.nodes.find(n=>n.id===flow.roots[0])??flow.nodes[0]!):"Select a starting point"}</h1></div>{cfgOwner?<div className="filters"><span className="kind">CFG {cfgStatus||"loading"}</span><button onClick={closeCfg}>Back to flow</button></div>:<div className="filters">
           <label>Mode<select value={mode} onChange={e=>setMode(e.target.value as QueryMode)}><option value="calls">Calls</option><option value="dependencies">Dependencies</option><option value="integrations">Integrations</option></select></label>
           <label>Direction<select value={direction} onChange={e=>setDirection(e.target.value as Direction)}><option value="out">Outgoing</option><option value="in">Incoming</option><option value="both">Both</option></select></label>
-          <label>Depth<select value={depth} onChange={e=>setDepth(Number(e.target.value))}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div></div>
+          <label>Depth<select value={depth} onChange={e=>setDepth(Number(e.target.value))}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>}</div>
         <div className="canvas" ref={canvasRef} aria-busy={busy}>
           {busy&&<span className="canvas-notice">Updating graph…</span>}{flowError&&<span className="canvas-notice error" role="alert">{flowError}</span>}
-          {display&&flow?<ReactFlow key={flow.roots.join(",")+flow.mode+flow.direction+flow.depth} nodes={display.nodes} edges={display.edges} onNodeClick={(_,n)=>chooseNode(n.id)} onEdgeClick={(_,e)=>chooseEdge(e.id)} viewport={viewport} onViewportChange={setViewport} minZoom={0.05} maxZoom={2.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable className={theme}><Background gap={22}/><Controls showInteractive={false}/><MiniMap pannable zoomable style={{width:140,height:88}}/></ReactFlow>:<div className="empty-canvas"><span>⌘</span><h2>Explore your code</h2><p>Browse Files, choose an entry or search for a symbol to build a bounded flow.</p></div>}
+          {display&&flow?.nodes.length?<ReactFlow key={flow.roots.join(",")+(cfgOwner?.symbol.id??mode+direction+depth)} nodes={display.nodes} edges={display.edges} onNodeClick={(_,n)=>chooseNode(n.id)} onEdgeClick={(_,e)=>chooseEdge(e.id)} viewport={viewport} onViewportChange={setViewport} minZoom={0.05} maxZoom={2.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable className={theme}><Background gap={22}/><Controls showInteractive={false}/><MiniMap pannable zoomable style={{width:140,height:88}}/></ReactFlow>:<div className="empty-canvas"><span>⌘</span><h2>{cfgOwner?"No control flow available":"Explore your code"}</h2><p>{cfgOwner?"The analyzer did not produce a CFG for this symbol.":"Browse Files, choose an entry or search for a symbol to build a bounded flow."}</p></div>}
         </div>
         <div className="graph-footer"><span>{flow?flow.nodes.length+" nodes · "+flow.edges.length+" edges":"No graph selected"}</span><span>{flow?layoutStatus+" · ":""}{flow?.truncated?"Truncated: "+flow.truncationReason:"Static analysis · not a runtime trace"}</span></div>
         <details className="node-list"><summary>Text alternative — graph nodes</summary>{flow?.nodes.map(n=><button key={n.id} onClick={()=>chooseNode(n.id)}>{name(n)} · {n.source?.relativePath??"Boundary"}</button>)}</details>
       </main>
       <aside className="inspector" aria-label="Inspector"><div className="section-label">INSPECTOR</div>{detail?<><span className="kind">{"kind" in detail.node?detail.node.kind:"file"}</span><h2>{name(detail)}</h2><p className="path-text">{detail.source?.relativePath??"External or unresolved boundary"}{"span" in detail.node&&detail.node.span?":"+detail.node.span.start.line:""}</p>
         {"name" in detail.node&&<button className="primary" onClick={()=>open(detail.id)}>Explore from here</button>}
+        {"qualifiedName" in detail.node&&["complete","partial","unavailable"].includes(String(detail.node.attributes.cfgStatus))&&<button onClick={openCfg}>View control flow (CFG)</button>}
+        {"ownerSymbolId" in detail.node&&<p className="muted">Local control-flow block; not a runtime trace.</p>}
         {"reason" in detail.node&&<p className="notice">{detail.node.reason}</p>}
         {detail.source&&"span" in detail.node&&detail.node.span&&<button onClick={()=>{if(detail.source&&"span" in detail.node&&detail.node.span)setSourceRequest({fileId:detail.source.fileId,span:detail.node.span,hash:detail.source.contentHash});}}>View code</button>}
         <div className="section-label separated">RELATIONS · {related.length}</div><div className="relation-list">{related.map(e=><button key={e.id} className="relation" onClick={()=>chooseEdge(e.id)}><strong>{e.kind}</strong><span className="kind">{e.resolution}</span><small>{name(flow!.nodes.find(n=>n.id===(e.fromId===detail.id?e.toId:e.fromId))!)}</small></button>)}</div>
