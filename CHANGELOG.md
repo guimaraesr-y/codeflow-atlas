@@ -14,4 +14,5 @@
 - Cross-language HTTP candidates via literal fetch/requests/httpx and explicit origin-to-service-root configuration; exact method/path, provenance at both endpoints, ambiguity groups.
 - Entry catalog with framework/type/method filters, stable pagination and handler counts; integration-only traversal mode for flow/path/files.
 - Loopback Fastify API with one-time bootstrap, session cookie, host/origin/CSRF checks, bounded snapshot queries and hash-verified indexed source reads; CLI open prints a local session URL.
-- No UI yet; event contracts, fine-grained dependency invalidation and direct SQL queries remain future work.
+- Browser UI built with React/Vite/React Flow, one-time session bootstrap, catalog/search, graph explorer, directional modes, minimap and node inspector; same-origin static bundle.
+- Event contracts, fine-grained dependency invalidation and direct SQL queries remain future work.

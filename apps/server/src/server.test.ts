@@ -17,6 +17,11 @@ test("real loopback API: one-time bootstrap, host/origin/CSRF guards and bounded
   assert.match(server.origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   const url=(path:string)=>server.origin+path,token=new URL(server.launchUrl).hash.slice("#bootstrap=".length);
   const post=(path:string,body:unknown,headers:Record<string,string>={})=>fetch(url(path),{method:"POST",headers:{"Content-Type":"application/json","Origin":server.origin,"X-Atlas-CSRF":"1",...headers},body:JSON.stringify(body)});
+  const root=await fetch(url("/"));assert.equal(root.status,200);const html=await root.text();
+  const script=/src="(\/assets\/[^"]+\.js)"/.exec(html)?.[1];
+  assert.ok(script,"production UI bundle is served");
+  const asset=await fetch(url(script));assert.equal(asset.status,200);assert.match(asset.headers.get("content-type")!,/javascript/);
+  assert.equal((await fetch(url("/assets/missing.js"))).status,401);
   assert.equal((await fetch(url("/v1/workspaces/current"))).status,401);
   assert.equal((await post("/v1/session",{token},{Origin:"http://evil.test"})).status,403);
   assert.equal((await post("/v1/session",{token},{"X-Atlas-CSRF":"0"})).status,403);

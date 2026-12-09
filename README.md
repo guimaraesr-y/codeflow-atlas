@@ -65,6 +65,7 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 | [18 — Contratos HTTP](docs/18-http-integrations.md) | Integrações JS/TS ↔ Python por origem, método e path |
 | [19 — Catálogo de entradas](docs/19-entry-catalog.md) | Listagem e modo integrações |
 | [20 — API local](docs/20-local-api.md) | Sessão, consultas e fonte verificada |
+| [21 — Interface web](docs/21-browser-ui.md) | React Flow, busca e navegação local |
 | [AGENTS.md](AGENTS.md) | Contrato dos agentes |
 
 ## Princípios
