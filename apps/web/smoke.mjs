@@ -99,6 +99,22 @@ try{
   assert.equal(await page.getByRole("button",{name:"Files",exact:true}).getAttribute("class"),"active");
   const expected=["python/worker.py","src/orders.ts","src/repository.ts"];
   assert.equal(await page.locator(".file-toggle").count(),3);
+  await page.getByRole("button",{name:"File graph",exact:true}).click();
+  await page.getByText("Linked files · 2 nodes · 1 edges",{exact:true}).waitFor();
+  await page.getByText("ELK layout",{exact:false}).waitFor({timeout:15000});
+  assert.equal(await page.locator(".react-flow__node").count(),2);
+  await page.locator("button.relation").filter({hasText:"imports"}).click();
+  await page.getByText("1 indexed cross-file occurrences",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"View evidence 1",exact:true}).click();
+  await page.getByLabel("Source code").waitFor();
+  assert.match(await page.getByLabel("Source code").innerText(),/import/);
+  await page.getByLabel("Mode",{exact:true}).selectOption("calls");
+  await page.getByText("Linked files · 2 nodes · 1 edges",{exact:true}).waitFor();
+  await page.locator("button.relation").filter({hasText:"calls"}).waitFor();
+  await page.getByLabel("Mode",{exact:true}).selectOption("integrations");
+  await page.getByRole("heading",{name:"No linked files in this mode",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Back to flow",exact:true}).click();
+  await page.getByRole("heading",{name:"Explore your code",exact:true}).waitFor();
   for(const path of expected)await page.locator(".file-toggle").filter({hasText:path}).waitFor();
   await page.locator(".file-toggle").filter({hasText:"src/orders.ts"}).click();
   await page.locator(".file-symbol").filter({hasText:"createOrder"}).click();
@@ -143,7 +159,7 @@ try{
   await page.getByRole("button",{name:"Files",exact:true}).click();
   await page.getByText("3 indexed files",{exact:true}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-  console.log(JSON.stringify({mixedFixture:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
+  console.log(JSON.stringify({mixedFixture:true,fileGraph:true,fileGraphEvidence:true,fileGraphEmpty:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
   if(process.env.ATLAS_SMOKE_SCREENSHOTS){
     await page.locator(".file-toggle").filter({hasText:"src/orders.ts"}).click();
     await page.locator(".file-symbol").filter({hasText:"createOrder"}).click();
