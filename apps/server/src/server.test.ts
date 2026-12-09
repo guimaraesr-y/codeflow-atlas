@@ -79,7 +79,7 @@ test("reindex jobs publish only complete snapshots, retain old reads and cancel 
   const cookie=session.headers.get("set-cookie")!.split(";")[0]!;
   const get=async(path:string)=>fetch(server.origin+path,{headers:{Cookie:cookie}});
   const current=async()=>(await (await get("/v1/workspaces/current")).json() as {snapshot:{id:string}}).snapshot.id;
-  type Job={id:string;status:string;resultSnapshotId?:string};
+  type Job={id:string;status:string;resultSnapshotId?:string;failure?:{items:{relativePath?:string;code:string}[];total:number}};
   const status=async()=>(await (await get("/v1/jobs/current")).json() as {job:Job|null}).job;
   const start=async(snapshotId:string)=>{
     const response=await post("/v1/jobs/reindex",{snapshotId},cookie);assert.equal(response.status,202);
@@ -102,7 +102,7 @@ test("reindex jobs publish only complete snapshots, retain old reads and cancel 
   await start("snap1");resolveJob(next("snap2"));assert.equal((await wait("completed")).resultSnapshotId,"snap2");
   assert.equal(await current(),"snap2");assert.equal((await get("/v1/files?snapshotId=snap1")).status,409);
   assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1"},cookie)).status,409);
-  await start("snap2");const partial=next("partial");partial.snapshot.status="partial";resolveJob(partial);await wait("failed");assert.equal(await current(),"snap2");
+  await start("snap2");const partial=next("partial");partial.snapshot.status="partial";partial.diagnostics.push({severity:"error",code:"SYNTAX",message:"Invalid fixture",recoverable:true,fileId:"f1"});resolveJob(partial);const failed=await wait("failed");assert.equal(failed?.failure?.total,1);assert.equal(failed?.failure?.items[0]?.relativePath,"src/a.ts");assert.equal(await current(),"snap2");
   await start("snap2");rejectJob();await wait("failed");assert.equal(await current(),"snap2");
   failPublish=true;await start("snap2");resolveJob(next("disk-failed"));await wait("failed");assert.equal(await current(),"snap2");
   assert.deepEqual(published,["snap2"]);

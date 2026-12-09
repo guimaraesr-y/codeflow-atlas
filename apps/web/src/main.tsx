@@ -9,7 +9,10 @@ import type {Point,LayoutRequest,LayoutResponse} from "./layout.worker";
 import {downloadText,exportDiagram} from "./export-view";
 
 type Workspace={name:string;snapshot:Graph["snapshot"];capabilities?:{reindex:boolean;savedViews?:boolean};counts:{symbols:number;edges:number;entries:number}};
-type IndexJob={id:string;status:"running"|"cancelling"|"cancelled"|"completed"|"failed";startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
+type DiagnosticItem=Graph["diagnostics"][number]&{relativePath?:string};
+type Coverage=Graph["snapshot"]["coverage"];
+type ReindexFailure={coverage:Coverage;total:number;items:DiagnosticItem[]};
+type IndexJob={failure?:ReindexFailure;id:string;status:"running"|"cancelling"|"cancelled"|"completed"|"failed";startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
 type JobResponse={job:IndexJob|null};
 type GraphFilter={resolutions?:Graph["edges"][number]["resolution"][];languages?:Graph["sources"][number]["language"][];pathPrefix?:string;includeTests?:boolean;includeBoundaries?:boolean};
 const emptyFilter:GraphFilter={};
@@ -208,12 +211,45 @@ function FileNavigator({snapshotId,root,onOpen,onView}:{snapshotId:string;root:s
     {files&&(offset>0||files.nextOffset!==null)&&<div className="page-nav"><button disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-50))}>Prev</button><span>{offset+1}–{offset+files.items.length}</span><button disabled={files.nextOffset===null} onClick={()=>{if(files.nextOffset!==null)setOffset(files.nextOffset);}}>Next</button></div>}
   </>;
 }
+function CoverageSummary({coverage}:{coverage:Coverage}){
+  return <div className="coverage-summary">{(["eligible","parsed","partial","failed","skipped"] as const).map(key=><div key={key}><strong>{coverage[key]}</strong><span>{key}</span></div>)}</div>;
+}
+function DiagnosticRows({items}:{items:DiagnosticItem[]}){
+  return <div className="diagnostic-rows">{items.map((d,i)=><article className={"diagnostic "+d.severity} key={i}>
+    <span className="kind">{d.severity} · {d.code}</span><p>{d.message}</p>
+    {d.relativePath&&<small className="path-text">{d.relativePath}{d.span?":"+d.span.start.line:""}</small>}
+    <small>{d.recoverable?"Recoverable":"Not recoverable"}</small>
+  </article>)}</div>;
+}
+function DiagnosticsPanel({workspace,job}:{workspace:Workspace;job:IndexJob|null}){
+  const [severity,setSeverity]=useState<"all"|"info"|"warning"|"error">("all"),[offset,setOffset]=useState(0);
+  const [page,setPage]=useState<Page<DiagnosticItem>|null>(null),[error,setError]=useState("");
+  useEffect(()=>{
+    const controller=new AbortController();setPage(null);setError("");
+    const params=new URLSearchParams({offset:String(offset),limit:"50"});if(severity!=="all")params.set("severity",severity);
+    void api<Page<DiagnosticItem>>("/v1/snapshots/"+encodeURIComponent(workspace.snapshot.id)+"/diagnostics?"+params,controller.signal)
+      .then(data=>{if(!controller.signal.aborted)setPage(data);}).catch(e=>{if(!isAbort(e))setError(fail(e));});
+    return ()=>controller.abort();
+  },[workspace.snapshot.id,severity,offset]);
+  return <section className="diagnostics-panel" aria-label="Snapshot diagnostics">
+    <h2>Index coverage</h2><CoverageSummary coverage={workspace.snapshot.coverage}/>
+    <p className="muted">{workspace.snapshot.status==="partial"?"Partial index: some information may be missing.":"Complete snapshot within configured analysis scope."}</p>
+    <label>Severity <select aria-label="Diagnostic severity" value={severity} onChange={e=>{setOffset(0);setSeverity(e.target.value as typeof severity);}}><option value="all">All</option><option value="info">Info</option><option value="warning">Warning</option><option value="error">Error</option></select></label>
+    {error&&<p role="alert" className="notice">{error}</p>}
+    {!page&&!error&&<p role="status">Loading diagnostics…</p>}
+    {page&&<><p className="muted">{page.total} diagnostics</p><DiagnosticRows items={page.items}/>
+      {page.total===0&&<p>No diagnostics for this filter.</p>}
+      {(offset>0||page.nextOffset!==null)&&<div className="page-nav"><button disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-50))}>Prev</button><button disabled={page.nextOffset===null} onClick={()=>{if(page.nextOffset!==null)setOffset(page.nextOffset);}}>Next</button></div>}</>}
+    {job?.failure&&<section className="failed-diagnostics"><h2>Rejected reindex</h2><p className="notice">Partial result was not published. Previous snapshot retained.</p>
+      <CoverageSummary coverage={job.failure.coverage}/><p className="muted">{job.failure.total} diagnostics in rejected result · first {job.failure.items.length} shown</p><DiagnosticRows items={job.failure.items}/></section>}
+  </section>;
+}
 function App(){
   const [workspace,setWorkspace]=useState<Workspace|null>(null),[error,setError]=useState(""),[listError,setListError]=useState(""),[flowError,setFlowError]=useState("");
   const [job,setJob]=useState<IndexJob|null>(null),[jobError,setJobError]=useState(""),[jobPending,setJobPending]=useState(false);
   const jobEpoch=useRef(0),jobAction=useRef(false);
   const [theme,setTheme]=useState<"dark"|"light">("dark");
-  const [query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[tab,setTab]=useState<"entries"|"search"|"files">("entries");
+  const [query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[tab,setTab]=useState<"entries"|"search"|"files"|"diagnostics">("entries");
   const [results,setResults]=useState<Results|null>(null),[root,setRoot]=useState<string|null>(null),[selected,setSelected]=useState<string|null>(null);
   const [mode,setMode]=useState<QueryMode>("calls"),[direction,setDirection]=useState<Direction>("out"),[depth,setDepth]=useState(2);
   const [flow,setFlow]=useState<DisplayGraph|null>(null),[busy,setBusy]=useState(false),[listBusy,setListBusy]=useState(false);
@@ -308,7 +344,7 @@ function App(){
   }
   const jobActive=job?.status==="running"||job?.status==="cancelling";
   useEffect(()=>{
-    if(!workspace||tab==="files")return;
+    if(!workspace||tab==="files"||tab==="diagnostics")return;
     const controller=new AbortController();
     setListBusy(true);setListError("");
     const params=new URLSearchParams({snapshotId:workspace.snapshot.id,limit:"50"});
@@ -477,14 +513,14 @@ function App(){
       <div role="status" aria-live="polite"><strong>{job?.status==="running"?"Indexing workspace":job?.status==="cancelling"?"Cancelling indexing":job?.status==="cancelled"?"Indexing cancelled":job?.status==="failed"?"Indexing failed":job?.status==="completed"?"Indexing completed":"Indexing status"}</strong>
       <span>{job?.status==="running"?"Previous snapshot remains available.":job?.status==="cancelling"?"Result will be discarded when the worker finishes.":job?.status==="cancelled"?"Previous snapshot retained.":job?.status==="failed"?job.error:job?.status==="completed"?(job.resultSnapshotId===snapshotId?"Current snapshot is up to date.":"Loading new snapshot…"):""}</span></div>
       {job?.status==="running"&&<button disabled={jobPending} onClick={()=>void jobRequest(true)}>Cancel indexing</button>}
-      {jobError&&<p role="alert" className="notice">{jobError}</p>}
+      {job?.failure&&<button onClick={()=>setTab("diagnostics")}>View failure diagnostics</button>}{jobError&&<p role="alert" className="notice">{jobError}</p>}
     </div>}
     <div className="columns">
       <aside className="sidebar" aria-label="Workspace navigator">
-        <div className="section-label">EXPLORE</div><button className="file-graph-button" onClick={openFileGraph} disabled={fileGraphActive}>File graph</button>
+        <div className="section-label">EXPLORE</div><button className="file-graph-button" aria-pressed={tab==="diagnostics"} onClick={()=>setTab("diagnostics")}>Diagnostics</button><button className="file-graph-button" onClick={openFileGraph} disabled={fileGraphActive}>File graph</button>
         <form className="search" onSubmit={submit}><label htmlFor="search">Search symbols</label><div><input id="search" placeholder="Route, function, file…" value={query} onChange={e=>setQuery(e.target.value)} maxLength={256}/><button type="submit">Go</button></div></form>
         <div className="tabs"><button className={tab==="files"?"active":""} onClick={()=>setTab("files")}>Files</button><button className={tab==="entries"?"active":""} onClick={()=>setTab("entries")}>Entries</button><button className={tab==="search"?"active":""} disabled={!submitted} onClick={()=>setTab("search")}>Search</button></div>
-        {tab==="files"?<FileNavigator key={workspace.snapshot.id} snapshotId={workspace.snapshot.id} root={root} onOpen={open} onView={viewFile}/>:<>
+        {tab==="diagnostics"?<DiagnosticsPanel key={workspace.snapshot.id} workspace={workspace} job={job}/>:tab==="files"?<FileNavigator key={workspace.snapshot.id} snapshotId={workspace.snapshot.id} root={root} onOpen={open} onView={viewFile}/>:<>
         <div className="result-count">{listBusy?"Loading…":(results?.total??0)+" results"} {results?.cursor?" · first 50":""}</div>
         {listError&&<p role="alert" className="notice">{listError}</p>}
         <div className="result-list">{results?.items.map(item=><button key={item.symbol.id} className={"result "+(root===item.symbol.id?"active":"")} onClick={()=>open(item.symbol.id)}><span className="kind">{String(item.symbol.attributes.framework??item.symbol.kind)}</span><strong>{item.symbol.name}</strong><small>{item.source.relativePath}:{item.symbol.span.start.line}</small></button>)}

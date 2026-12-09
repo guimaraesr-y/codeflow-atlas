@@ -100,8 +100,20 @@ try{
   await page.locator(".file-toggle").filter({hasText:"api.ts"}).click();
   await page.locator(".file-symbol").filter({hasText:"refreshed"}).click();
   await page.locator(".toolbar h1").getByText("refreshed",{exact:true}).waitFor();
+  const validSnapshot=await page.locator(".workspace-title small").innerText();
+  writeFileSync(join(repo,"api.ts"),"export function broken(");
+  await page.getByRole("button",{name:"Reindex",exact:true}).click();
+  await page.getByText("Indexing workspace",{exact:true}).waitFor();
+  release();
+  await page.getByRole("button",{name:"View failure diagnostics",exact:true}).waitFor({timeout:20000});
+  await page.getByRole("button",{name:"View failure diagnostics",exact:true}).click();
+  await page.getByRole("heading",{name:"Rejected reindex",exact:true}).waitFor();
+  assert.equal(await page.locator(".workspace-title small").innerText(),validSnapshot);
+  assert.ok(await page.locator(".failed-diagnostics .diagnostic").count()>0);
+  await page.getByLabel("Diagnostic severity",{exact:true}).selectOption("error");
+  await page.getByText("No diagnostics for this filter.",{exact:true}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-  console.log(JSON.stringify({reindexUI:true,reindexCancel:true,reindexReload:true,staleSourceRejected:true,browser:"installed Chromium",routeNodes:3,searchNodes:2,sessionReload:true,lightMode:true,elkLayout:true,sourceEvidence:true,mobileNoHorizontalOverflow:true,errors,externalRequests:external.length}));
+  console.log(JSON.stringify({diagnosticsUI:true,partialReindexDetails:true,reindexUI:true,reindexCancel:true,reindexReload:true,staleSourceRejected:true,browser:"installed Chromium",routeNodes:3,searchNodes:2,sessionReload:true,lightMode:true,elkLayout:true,sourceEvidence:true,mobileNoHorizontalOverflow:true,errors,externalRequests:external.length}));
 }finally{
   await browser?.close();
   await server?.close();

@@ -57,7 +57,12 @@ function graphState(graphInput:Graph){
   return {graph,query,symbols,sources,fileSymbols,files};
 }
 type JobStatus="running"|"cancelling"|"cancelled"|"completed"|"failed";
-type Job={id:string;status:JobStatus;startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
+type DiagnosticItem=Graph["diagnostics"][number]&{relativePath?:string};
+function describeDiagnostic(d:Graph["diagnostics"][number],sources:Map<string,Source>):DiagnosticItem{
+  const relativePath=d.fileId?sources.get(d.fileId)?.relativePath:undefined;
+  return {...d,message:d.message.slice(0,1000),...(relativePath?{relativePath}:{})};
+}
+type Job={failure?:{coverage:Graph["snapshot"]["coverage"];total:number;items:DiagnosticItem[]};id:string;status:JobStatus;startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
 export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:()=>Promise<Graph>;publishReindex?:(graph:Graph)=>Graph;views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
   let {graph,query,symbols,sources,fileSymbols,files}=graphState(graphInput);
   let job:Job|null=null,closing=false;
@@ -118,7 +123,11 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     void Promise.resolve().then(()=>options.reindex!()).then(next=>{
       if(current.status==="cancelling"||closing){current.status="cancelled";return;}
       const candidate=graphState(next);
-      if(candidate.graph.snapshot.status!=="complete")throw new Error("Partial snapshot");
+      if(candidate.graph.snapshot.status!=="complete"){
+        current.failure={coverage:candidate.graph.snapshot.coverage,total:candidate.graph.diagnostics.length,
+          items:candidate.graph.diagnostics.slice(0,50).map(d=>describeDiagnostic(d,candidate.sources))};
+        throw new Error("Partial snapshot");
+      }
       // Persist only after the cancellation/complete guards. If SQLite fails, keep the old in-memory generation.
       if(options.publishReindex){
         const canonical=options.publishReindex(candidate.graph);
@@ -205,7 +214,8 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
   });
   app.get("/v1/snapshots/:id/diagnostics",async req=>{
     snapshot(exact(z.strictObject({id}),req.params).id);
-    return query.diagnostics(exact(diag,req.query) as Parameters<GraphQuery["diagnostics"]>[0]);
+    const result=query.diagnostics(exact(diag,req.query) as Parameters<GraphQuery["diagnostics"]>[0]);
+    return {...result,items:result.items.map(d=>describeDiagnostic(d,sources))};
   });
   app.get("/v1/symbols/:id",async req=>{
     const params=exact(z.strictObject({id}),req.params),q=exact(z.strictObject({snapshotId:id}),req.query);snapshot(q.snapshotId);
