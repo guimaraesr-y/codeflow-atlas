@@ -4,3 +4,6 @@ Executar build e node benchmarks/scale.mjs 1000 5 / node benchmarks/scale.mjs 10
 
 ## Baseline H4RYAN (2026-12-09)
 Windows x64, Ryzen 5 5600G, 12 threads, 28562 MiB RAM, Node v22.23.2, Python 3.13.6. 1k/99400 LOC: 5 runs 3465.75,3270.20,3176.38,3108.67,3049.39 ms; median 3176.38 ms, p95 3465.75 ms. Complete 2000 symbols/6800 edges/5000 controls. Cache first 3375.70 ms, warm 1614.39 ms, edit 2532.22 ms, full 3240.82 ms, equivalent. Search p95 2.38 ms, neighbors p95 0.17 ms. 10k/994000 LOC: single cold 27117.46 ms, complete 20000 symbols/68000 edges/50000 controls; discovery 12066 ms, TS 4576 ms, Python 9061 ms, integration/validation 1414 ms. Search p95 18.34 ms, neighbors p95 0.18 ms, query build 718.98 ms, driver peak after queries 575.26 MiB. Not aggregate RSS; 10k five runs and 10k incremental remain pending. No OS cache flush; no-cache means Atlas cache disabled. 76 tests passed.
+
+## Search optimization (8f)
+Same 10k corpus, one run, 100 samples: search median 2.49 ms, p95 3.46 ms (baseline 11.98/18.34 ms); query construction 950.54 ms (baseline 718.98 ms). Driver peak after queries 502.20 MiB. All 10k sources parsed, 20k symbols/68k edges/50k controls. 77 tests passed including independent ranking/pagination oracle. Single-run comparison, no guarantee of identical latency in other environments.

@@ -38,6 +38,7 @@ export class GraphQuery {
   private readonly sources=new Map<string,Source>();
   private readonly symbols=new Map<string,SymbolNode>();
   private readonly controlsByOwner=new Map<string,Control[]>();
+  private readonly searchDocs:{symbol:SymbolNode;source:Source;name:string;qualified:string;path:string}[]=[];
   private readonly outgoing=new Map<string,Edge[]>();
   private readonly incoming=new Map<string,Edge[]>();
   constructor(graph:Graph){
@@ -46,6 +47,12 @@ export class GraphQuery {
     this.snapshotId=this.graph.snapshot.id;
     for(const s of this.graph.sources){this.sources.set(s.fileId,s);this.nodes.set(s.fileId,s);}
     for(const s of this.graph.symbols){this.symbols.set(s.id,s);this.nodes.set(s.id,s);}
+    const paths=new Map(this.graph.sources.map(s=>[s.fileId,normalized(s.relativePath)]));
+    for(const symbol of this.graph.symbols){
+      this.searchDocs.push({symbol,source:this.sources.get(symbol.fileId)!,name:normalized(symbol.name),
+        qualified:normalized(symbol.qualifiedName),path:paths.get(symbol.fileId)!});
+    }
+    this.searchDocs.sort((a,b)=>cmp(a.symbol.qualifiedName,b.symbol.qualifiedName)||cmp(a.symbol.id,b.symbol.id));
     for(const b of this.graph.boundaries)this.nodes.set(b.id,b);
     for(const c of this.graph.controls){
       this.nodes.set(c.id,c);const list=this.controlsByOwner.get(c.ownerSymbolId)??[];list.push(c);this.controlsByOwner.set(c.ownerSymbolId,list);
@@ -108,19 +115,29 @@ export class GraphQuery {
       if(sig!==fingerprint||rest.length||!raw||!/^\d+$/.test(raw))throw new QueryError("Cursor belongs to another query or snapshot");
       offset=integer(Number(raw),0,this.graph.symbols.length,"cursor");
     }
-    const hits:{symbol:SymbolNode;source:Source;score:number}[]=[];
-    for(const symbol of this.graph.symbols){
-      const source=this.sources.get(symbol.fileId)!;
+    // Search documents are already sorted by the stable tie-breaker. Six score
+    // buckets avoid sorting and allocating every matching hit on broad queries.
+    type Hit={symbol:SymbolNode;source:Source;score:number};
+    const buckets:Hit[][]=Array.from({length:6},()=>[]);
+    const counts=[0,0,0,0,0,0];
+    let total=0;
+    for(const {symbol,source,name,qualified,path} of this.searchDocs){
       if(options.language&&options.language!==source.language)continue;
-      const name=normalized(symbol.name),qualified=normalized(symbol.qualifiedName),path=normalized(source.relativePath);
       if(!tokens.every(t=>name.includes(t)||qualified.includes(t)||path.includes(t)))continue;
       const score=name===q?0:qualified===q?1:name.startsWith(q)?2:name.includes(q)?3:qualified.includes(q)?4:5;
-      hits.push({symbol,source,score});
+      counts[score]=counts[score]!+1;total++;
+      const bucket=buckets[score]!;
+      if(bucket.length<offset+limit)bucket.push({symbol,source,score});
     }
-    hits.sort((a,b)=>a.score-b.score||cmp(a.symbol.qualifiedName,b.symbol.qualifiedName)||cmp(a.symbol.id,b.symbol.id));
-    if(offset>hits.length)throw new QueryError("Cursor outside result set");
-    const end=Math.min(offset+limit,hits.length);
-    return structuredClone({...this.base(),total:hits.length,items:hits.slice(offset,end),cursor:end<hits.length?fingerprint+"."+end:null});
+    if(offset>total)throw new QueryError("Cursor outside result set");
+    const end=Math.min(offset+limit,total),items:Hit[]=[];
+    let base=0;
+    for(let score=0;score<6;score++){
+      const count=counts[score]!;
+      if(offset<base+count&&end>base)items.push(...buckets[score]!.slice(Math.max(0,offset-base),Math.min(count,end-base)));
+      base+=count;
+    }
+    return structuredClone({...this.base(),total,items,cursor:end<total?fingerprint+"."+end:null});
   }
   neighbors(roots:string[],options:{direction?:Direction;depth?:number;mode?:QueryMode;filter?:Filter;budget?:Partial<Budget>}={}){
     const b=budget(options.budget),depth=integer(options.depth??2,0,100,"depth"),direction=options.direction??"out",mode=options.mode??"calls";
