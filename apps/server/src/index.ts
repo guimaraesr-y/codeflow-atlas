@@ -58,7 +58,7 @@ function graphState(graphInput:Graph){
 }
 type JobStatus="running"|"cancelling"|"cancelled"|"completed"|"failed";
 type Job={id:string;status:JobStatus;startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
-export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:()=>Promise<Graph>;views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
+export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:()=>Promise<Graph>;publishReindex?:(graph:Graph)=>Graph;views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
   let {graph,query,symbols,sources,fileSymbols,files}=graphState(graphInput);
   let job:Job|null=null,closing=false;
   const active=()=>job?.status==="running"||job?.status==="cancelling";
@@ -119,6 +119,11 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
       if(current.status==="cancelling"||closing){current.status="cancelled";return;}
       const candidate=graphState(next);
       if(candidate.graph.snapshot.status!=="complete")throw new Error("Partial snapshot");
+      // Persist only after the cancellation/complete guards. If SQLite fails, keep the old in-memory generation.
+      if(options.publishReindex){
+        const canonical=options.publishReindex(candidate.graph);
+        candidate.graph.snapshot.createdAt=canonical.snapshot.createdAt;
+      }
       // Publish a fully validated generation atomically, with no await between assignments.
       ({graph,query,symbols,sources,fileSymbols,files}=candidate);
       current.resultSnapshotId=query.snapshotId;current.status="completed";

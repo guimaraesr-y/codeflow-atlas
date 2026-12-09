@@ -70,7 +70,9 @@ test("real loopback API: one-time bootstrap, host/origin/CSRF guards and bounded
 
 test("reindex jobs publish only complete snapshots, retain old reads and cancel without publication",async t=>{
   let resolveJob:(g:Graph)=>void=()=>{},rejectJob:()=>void=()=>{};
-  const server=await startServer(graph(),{workspaceName:"fixture",reindex:()=>new Promise<Graph>((resolve,reject)=>{resolveJob=resolve;rejectJob=()=>reject(new Error("failure"));})});
+  const published:string[]=[];
+  let failPublish=false;
+  const server=await startServer(graph(),{workspaceName:"fixture",publishReindex:g=>{if(failPublish)throw new Error("disk unavailable");published.push(g.snapshot.id);return g;},reindex:()=>new Promise<Graph>((resolve,reject)=>{resolveJob=resolve;rejectJob=()=>reject(new Error("failure"));})});
   t.after(()=>server.close());
   const post=(path:string,body:unknown,cookie?:string)=>fetch(server.origin+path,{method:"POST",headers:{"Content-Type":"application/json","Origin":server.origin,"X-Atlas-CSRF":"1",...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)});
   const session=await post("/v1/session",{token:new URL(server.launchUrl).hash.slice("#bootstrap=".length)});
@@ -102,4 +104,6 @@ test("reindex jobs publish only complete snapshots, retain old reads and cancel 
   assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1"},cookie)).status,409);
   await start("snap2");const partial=next("partial");partial.snapshot.status="partial";resolveJob(partial);await wait("failed");assert.equal(await current(),"snap2");
   await start("snap2");rejectJob();await wait("failed");assert.equal(await current(),"snap2");
+  failPublish=true;await start("snap2");resolveJob(next("disk-failed"));await wait("failed");assert.equal(await current(),"snap2");
+  assert.deepEqual(published,["snap2"]);
 });

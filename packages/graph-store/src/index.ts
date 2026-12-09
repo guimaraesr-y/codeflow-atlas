@@ -89,10 +89,10 @@ export class GraphStore{
   readPartition(language:Partition,key:string):unknown{
     return decode(this.db.prepare("SELECT body,digest FROM partitions WHERE language=? AND cache_key=?").get(language,key));
   }
-  publish(graph:Graph,parts:{language:Partition;key:string;facts:unknown}[]){
+  publish(graph:Graph,parts?:{language:Partition;key:string;facts:unknown}[]){
     const parsed=Graph.parse(graph);
     if(parsed.snapshot.status!=="complete")throw new Error("Only complete snapshots can be published");
-    const snapshot=encode(parsed),encoded=parts.map(p=>({...p,...encode(p.facts)}));
+    const snapshot=encode(parsed),encoded=parts?.map(p=>({...p,...encode(p.facts)}));
     const db=this.db;
     let canonical=parsed;
     db.exec("BEGIN IMMEDIATE");
@@ -104,9 +104,11 @@ export class GraphStore{
         if(normalize(old)!==normalize(parsed))throw new Error("Immutable snapshot collision");
         canonical=old;
       }else db.prepare("INSERT INTO snapshots VALUES (?,?,?,?)").run(parsed.snapshot.id,snapshot.body,snapshot.digest,Date.now());
+      if(encoded){
       for(const language of ["ts","python"] as const)
         if(!encoded.some(p=>p.language===language))db.prepare("DELETE FROM partitions WHERE language=?").run(language);
       for(const p of encoded)db.prepare("INSERT INTO partitions VALUES (?,?,?,?) ON CONFLICT(language) DO UPDATE SET cache_key=excluded.cache_key,body=excluded.body,digest=excluded.digest WHERE partitions.cache_key<>excluded.cache_key OR partitions.digest<>excluded.digest").run(p.language,p.key,p.body,p.digest);
+      }
       db.prepare("INSERT INTO metadata VALUES ('latest',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(parsed.snapshot.id);
       db.prepare("DELETE FROM snapshots WHERE id NOT IN (SELECT id FROM snapshots ORDER BY (id=?) DESC,published DESC,rowid DESC LIMIT ?)").run(parsed.snapshot.id,retention);
       db.exec("COMMIT");

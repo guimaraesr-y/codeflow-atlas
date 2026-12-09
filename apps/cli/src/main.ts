@@ -26,7 +26,9 @@ async function run(args: string[]): Promise<number> {
       const graph=await loadGraph(root,args[3]?{cache:args[3]}:{});
       const {reindexWorkspace}=await import("./reindex.js");
         const {persistentViews}=await import("./view-store.js");
-        const server=await startServer(graph,{workspaceName:basename(root),readSource:source=>readIndexedSource(root,source),reindex:()=>reindexWorkspace(root),...(args[3]?{views:persistentViews(root,args[3])}:{})});
+        const persistence=args[3]?persistentViews(root,args[3]):undefined;
+        const server=await startServer(graph,{workspaceName:basename(root),readSource:source=>readIndexedSource(root,source),reindex:()=>reindexWorkspace(root),
+          ...(persistence?{views:persistence,publishReindex:persistence.publish}:{})});
       console.log("Local session URL (single-use; keep private): "+server.launchUrl);
       console.log("Press Ctrl+C to close.");
       const close=()=>{void server.close().catch(()=>{process.exitCode=3;});};

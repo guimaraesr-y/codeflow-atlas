@@ -7,3 +7,5 @@ A CLI usa uma thread Node dedicada e o indexador já isolado; a raiz canônica �
 Testes de concorrência, falha, parcial, cancelamento, snapshot obsoleto e thread real. Interface de jobs segue no próximo PR.
 
 7e: botão Reindex, polling autenticado (500ms durante job, 1500ms ocioso), status acessível e Cancel indexing. A consulta antiga permanece disponível; publicação de outra geração invalida seleção, recortes, cursores, fonte e catálogo antes de reconstruir a navegação. Recarregar a página retoma acompanhamento. Sem porcentagem fictícia. Smoke usa worker real após alteração de arquivo e controle determinístico de início/cancelamento.
+
+7l: com --cache, reindexação completa validada é publicada também no SQLite, depois do guard de cancelamento e antes da troca em memória. Falha de persistência mantém snapshot anterior. A publicação de snapshot sem novos fatos particionados preserva as partições existentes; as chaves de cache continuam verificadas na próxima indexação. Resultados parciais ou cancelados não são persistidos. Commit SQLite precede a troca em memória; reiniciar recupera snapshot persistido. Reindexação ainda é full, cancelamento lógico.

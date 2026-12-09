@@ -162,3 +162,18 @@ test("v1 cache migrates without losing snapshots; views survive snapshot retenti
     assert.equal(store.deleteView(saved.id),true);assert.equal(store.deleteView(saved.id),false);assert.deepEqual(store.listViews(),[]);
   }finally{store.close();}
 });
+
+test("durable full reindex publishes snapshot without replacing language partition cache",t=>{
+  const {workspace,cache}=setup(t);const file=join(workspace,"a.ts");
+  writeFileSync(file,"function a(){}");
+  const store=new GraphStore(workspace,cache);try{
+    const before=indexWithCache(workspace,store).graph;
+    const nextFile=join(workspace,"b.py");writeFileSync(nextFile,"def b(): pass");
+    const next=indexWorkspace(workspace);assert.notEqual(before.snapshot.id,next.snapshot.id);
+    assert.deepEqual(store.publish(next),next);assert.deepEqual(store.latest(),next);
+    const reuse=indexWithCache(workspace,store);assert.deepEqual(reuse.stats.reused,["ts"]);assert.deepEqual(reuse.stats.analyzed,["python"]);
+    assert.deepEqual(reuse.graph,next);
+    const partial=structuredClone(next);partial.snapshot.status="partial";
+    assert.throws(()=>store.publish(partial),/complete/);assert.deepEqual(store.latest(),next);
+  }finally{store.close();}
+});
