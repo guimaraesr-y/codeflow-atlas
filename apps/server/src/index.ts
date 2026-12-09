@@ -46,7 +46,7 @@ function webBundle(){
     return assets;
   }catch{return new Map<string,{type:string;data:Buffer}>();}
 }
-export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string}){
+function graphState(graphInput:Graph){
   const graph=Graph.parse(graphInput),query=new GraphQuery(graph);
   const symbols=new Map(graph.symbols.map(s=>[s.id,s])),sources=new Map(graph.sources.map(s=>[s.fileId,s]));
   const cmp=(a:string,b:string)=>a<b?-1:a>b?1:0;
@@ -54,6 +54,14 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
   for(const s of graph.symbols){const list=fileSymbols.get(s.fileId)??[];list.push(s);fileSymbols.set(s.fileId,list);}
   for(const list of fileSymbols.values())list.sort((a,b)=>a.span.start.line-b.span.start.line||a.span.start.column-b.span.start.column||cmp(a.id,b.id));
   const files=[...graph.sources].sort((a,b)=>cmp(a.relativePath,b.relativePath)).map(source=>({source,symbolCount:fileSymbols.get(source.fileId)?.length??0}));
+  return {graph,query,symbols,sources,fileSymbols,files};
+}
+type JobStatus="running"|"cancelling"|"cancelled"|"completed"|"failed";
+type Job={id:string;status:JobStatus;startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
+export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:()=>Promise<Graph>}){
+  let {graph,query,symbols,sources,fileSymbols,files}=graphState(graphInput);
+  let job:Job|null=null,closing=false;
+  const active=()=>job?.status==="running"||job?.status==="cancelling";
   const paginate=<T>(items:T[],offset=0,limit=50)=>{
     const end=Math.min(items.length,offset+limit);
     return {snapshotId:query.snapshotId,total:items.length,items:items.slice(offset,end),nextOffset:end<items.length?end:null};
@@ -99,7 +107,35 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     consumed=true;
     return reply.header("Set-Cookie","atlas_session="+session+"; HttpOnly; SameSite=Strict; Path=/").send({ok:true});
   });
-  app.get("/v1/workspaces/current",async()=>({name:options.workspaceName,snapshot:graph.snapshot,counts:{symbols:graph.symbols.length,edges:graph.edges.length,entries:graph.symbols.filter(s=>s.kind==="entry").length}}));
+  app.get("/v1/workspaces/current",async()=>({name:options.workspaceName,snapshot:graph.snapshot,capabilities:{reindex:!!options.reindex},counts:{symbols:graph.symbols.length,edges:graph.edges.length,entries:graph.symbols.filter(s=>s.kind==="entry").length}}));
+  app.get("/v1/jobs/current",async()=>({job:job?{...job}:null}));
+  app.post("/v1/jobs/reindex",async(req,reply)=>{
+    const body=exact(z.strictObject({snapshotId:id}),req.body);snapshot(body.snapshotId);
+    if(!options.reindex||closing)throw new ApiError(503,"REINDEX_UNAVAILABLE","Reindex unavailable");
+    if(active())throw new ApiError(409,"JOB_ACTIVE","An indexing job is already active");
+    const current:Job={id:token(),status:"running",startedAt:new Date().toISOString(),snapshotId:query.snapshotId};
+    job=current;
+    void Promise.resolve().then(()=>options.reindex!()).then(next=>{
+      if(current.status==="cancelling"||closing){current.status="cancelled";return;}
+      const candidate=graphState(next);
+      if(candidate.graph.snapshot.status!=="complete")throw new Error("Partial snapshot");
+      // Publish a fully validated generation atomically, with no await between assignments.
+      ({graph,query,symbols,sources,fileSymbols,files}=candidate);
+      current.resultSnapshotId=query.snapshotId;current.status="completed";
+    }).catch(()=>{
+      if(current.status==="cancelling"||closing)current.status="cancelled";
+      else{current.status="failed";current.error="Indexing failed or returned a partial snapshot; previous snapshot retained.";}
+    }).finally(()=>{current.finishedAt=new Date().toISOString();});
+    return reply.code(202).send({job:{...current}});
+  });
+  app.post("/v1/jobs/:jobId/cancel",async(req,reply)=>{
+    const {jobId}=exact(z.strictObject({jobId:id}),req.params);
+    exact(z.strictObject({}),req.body);
+    if(!job||job.id!==jobId)throw new ApiError(404,"NOT_FOUND","Unknown job");
+    if(job.status==="running")job.status="cancelling";
+    else if(job.status!=="cancelling")throw new ApiError(409,"JOB_FINISHED","Job already finished");
+    return reply.code(202).send({job:{...job}});
+  });
   app.get("/v1/files",async req=>{
     const q=exact(page,req.query);snapshot(q.snapshotId);
     return paginate(files,q.offset,q.limit);
@@ -143,5 +179,5 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     catch{throw new ApiError(409,"STALE_SOURCE","Source changed, unreadable or no longer safe; reindex required");}
   });
   origin=await app.listen({host:"127.0.0.1",port:options.port??0});
-  return {origin,launchUrl:origin+"/#bootstrap="+bootstrap,close:()=>app.close()};
+  return {origin,launchUrl:origin+"/#bootstrap="+bootstrap,close:()=>{closing=true;if(job?.status==="running")job.status="cancelling";return app.close();}};
 }

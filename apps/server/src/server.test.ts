@@ -60,3 +60,39 @@ test("real loopback API: one-time bootstrap, host/origin/CSRF guards and bounded
   stale=true;assert.equal((await fetch(url("/v1/source/f1?snapshotId=snap1"),{headers:{Cookie}})).status,409);
   assert.equal((await fetch(url("/v1/source/unknown?snapshotId=snap1"),{headers:{Cookie}})).status,404);
 });
+
+test("reindex jobs publish only complete snapshots, retain old reads and cancel without publication",async t=>{
+  let resolveJob:(g:Graph)=>void=()=>{},rejectJob:()=>void=()=>{};
+  const server=await startServer(graph(),{workspaceName:"fixture",reindex:()=>new Promise<Graph>((resolve,reject)=>{resolveJob=resolve;rejectJob=()=>reject(new Error("failure"));})});
+  t.after(()=>server.close());
+  const post=(path:string,body:unknown,cookie?:string)=>fetch(server.origin+path,{method:"POST",headers:{"Content-Type":"application/json","Origin":server.origin,"X-Atlas-CSRF":"1",...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)});
+  const session=await post("/v1/session",{token:new URL(server.launchUrl).hash.slice("#bootstrap=".length)});
+  const cookie=session.headers.get("set-cookie")!.split(";")[0]!;
+  const get=async(path:string)=>fetch(server.origin+path,{headers:{Cookie:cookie}});
+  const current=async()=>(await (await get("/v1/workspaces/current")).json() as {snapshot:{id:string}}).snapshot.id;
+  type Job={id:string;status:string;resultSnapshotId?:string};
+  const status=async()=>(await (await get("/v1/jobs/current")).json() as {job:Job|null}).job;
+  const start=async(snapshotId:string)=>{
+    const response=await post("/v1/jobs/reindex",{snapshotId},cookie);assert.equal(response.status,202);
+    return (await response.json() as {job:Job}).job;
+  };
+  const wait=async(expected:string)=>{
+    for(let i=0;i<100;i++){const job=await status();if(job?.status===expected)return job;await new Promise(r=>setTimeout(r,10));}
+    assert.fail("Job did not reach "+expected);
+  };
+  const next=(id:string):Graph=>{const g=graph();g.snapshot.id=id;g.symbols[0]!.name="updated";return g;};
+  assert.equal((await fetch(server.origin+"/v1/jobs/current")).status,401);
+  assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1",root:"elsewhere"},cookie)).status,400);
+  const first=await start("snap1");
+  assert.equal(await current(),"snap1");
+  assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1"},cookie)).status,409);
+  assert.equal((await post("/v1/jobs/"+first.id+"/cancel",{},cookie)).status,202);
+  assert.equal((await status())?.status,"cancelling");
+  assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1"},cookie)).status,409);
+  resolveJob(next("cancelled-result"));await wait("cancelled");assert.equal(await current(),"snap1");
+  await start("snap1");resolveJob(next("snap2"));assert.equal((await wait("completed")).resultSnapshotId,"snap2");
+  assert.equal(await current(),"snap2");assert.equal((await get("/v1/files?snapshotId=snap1")).status,409);
+  assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1"},cookie)).status,409);
+  await start("snap2");const partial=next("partial");partial.snapshot.status="partial";resolveJob(partial);await wait("failed");assert.equal(await current(),"snap2");
+  await start("snap2");rejectJob();await wait("failed");assert.equal(await current(),"snap2");
+});

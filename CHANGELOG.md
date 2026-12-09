@@ -18,4 +18,5 @@
 - ELK automatic layout in a cancellable Web Worker with bounded fallback; source and edge evidence inspector with hash verification and plain-text line preview.
 - File navigator with paginated indexed file and symbol catalogs; workspaces without framework entries open in Files by default.
 - Visual CFG, directed path explorer and aggregated cross-file graph with original evidence and bounded display.
+- Asynchronous local reindex jobs with a single active job, atomic complete snapshot publication and cancellation that discards results.
 - Event contracts, fine-grained dependency invalidation and direct SQL queries remain future work.

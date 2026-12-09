@@ -24,7 +24,8 @@ async function run(args: string[]): Promise<number> {
       const root=realpathSync(workspace);
       const {loadGraph}=await import("./snapshot.js"),{readIndexedSource}=await import("@codeflow/core"),{startServer}=await import("@codeflow/server");
       const graph=await loadGraph(root,args[3]?{cache:args[3]}:{});
-      const server=await startServer(graph,{workspaceName:basename(root),readSource:source=>readIndexedSource(root,source)});
+      const {reindexWorkspace}=await import("./reindex.js");
+        const server=await startServer(graph,{workspaceName:basename(root),readSource:source=>readIndexedSource(root,source),reindex:()=>reindexWorkspace(root)});
       console.log("Local session URL (single-use; keep private): "+server.launchUrl);
       console.log("Press Ctrl+C to close.");
       const close=()=>{void server.close().catch(()=>{process.exitCode=3;});};

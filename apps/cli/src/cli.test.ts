@@ -94,3 +94,13 @@ test("framework entry is searchable and navigable through handler and service wi
   assert.ok(g.nodes.some((n:{node:{name:string};distance:number})=>n.node.name==="persist"&&n.distance===2));
   assert.ok(g.edges.some((e:{kind:string;resolution:string})=>e.kind==="handles"&&e.resolution==="inferred"));
 });
+
+test("reindex worker reads current workspace in an isolated thread",async t=>{
+  const {realpathSync}=await import("node:fs"),{reindexWorkspace}=await import("./reindex.js");
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"atlas-reindex-")));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  writeFileSync(join(root,"a.ts"),"export function before(){}");
+  const a=await reindexWorkspace(root);assert.equal(a.snapshot.status,"complete");
+  writeFileSync(join(root,"a.ts"),"export function after(){}");
+  const b=await reindexWorkspace(root);assert.notEqual(a.snapshot.id,b.snapshot.id);
+  assert.ok(b.symbols.some(s=>s.name==="after"));assert.ok(!b.symbols.some(s=>s.name==="before"));
+});

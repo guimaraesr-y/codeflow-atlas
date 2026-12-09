@@ -1,0 +1,10 @@
+import {parentPort,workerData} from "node:worker_threads";
+import {lstatSync,realpathSync} from "node:fs";
+import {indexWorkspace} from "@codeflow/core";
+if(!parentPort)throw new Error("Worker context required");
+const root:unknown=workerData;
+if(typeof root!=="string"||!lstatSync(root).isDirectory()||lstatSync(root).isSymbolicLink()||realpathSync(root)!==root)throw new Error("Workspace changed");
+const graph=indexWorkspace(root);
+if(!lstatSync(root).isDirectory()||lstatSync(root).isSymbolicLink()||realpathSync(root)!==root)throw new Error("Workspace changed");
+parentPort.postMessage(graph);
+parentPort.close();
