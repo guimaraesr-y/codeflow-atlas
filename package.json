@@ -13,7 +13,8 @@
     "typecheck": "tsc -b --pretty false && pnpm --filter @codeflow/web typecheck",
     "lint": "eslint .",
     "test": "pnpm build && node --test packages/contracts/dist/graph.test.js apps/cli/dist/cli.test.js packages/core/dist/core.test.js packages/analyzer-ts/dist/analyzer.test.js packages/query/dist/query.test.js packages/graph-store/dist/store.test.js apps/server/dist/server.test.js",
-    "check": "pnpm lint && pnpm typecheck && pnpm test"
+    "check": "pnpm lint && pnpm typecheck && pnpm test",
+    "benchmark:scale": "node benchmarks/scale.mjs"
   },
   "devDependencies": {
     "@types/node": "22.19.0",
