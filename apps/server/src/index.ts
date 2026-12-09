@@ -1,5 +1,8 @@
 import Fastify from "fastify";
 import {randomBytes,timingSafeEqual} from "node:crypto";
+import {readFileSync,readdirSync,lstatSync} from "node:fs";
+import {fileURLToPath} from "node:url";
+import {join} from "node:path";
 import {Graph,EdgeKind,Resolution,type Source} from "@codeflow/contracts";
 import {GraphQuery,QueryError} from "@codeflow/query";
 import {z} from "zod";
@@ -23,9 +26,29 @@ function same(a:unknown,b:string){return typeof a==="string"&&a.length===b.lengt
 function sessionCookie(raw:string|undefined){const matches=(raw??"").split(";").map(x=>x.trim()).filter(x=>x.startsWith("atlas_session="));return matches.length===1?matches[0]!.slice("atlas_session=".length):undefined;}
 class ApiError extends Error{constructor(readonly status:number,readonly code:string,message:string){super(message);}}
 function exact<T>(schema:z.ZodType<T>,value:unknown):T{const p=schema.safeParse(value);if(!p.success)throw new ApiError(400,"INVALID_INPUT","Invalid request");return p.data;}
+function webBundle(){
+  // Only application-owned build output, never files selected by the workspace or HTTP client.
+  const dir=fileURLToPath(new URL("../../web/dist/",import.meta.url));
+  const assets=new Map<string,{type:string;data:Buffer}>();
+  try{
+    const root=join(dir,"index.html"),stat=lstatSync(root);
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.size>64*1024)return assets;
+    assets.set("/",{type:"text/html; charset=utf-8",data:readFileSync(root)});
+    const assetDir=join(dir,"assets");if(lstatSync(assetDir).isSymbolicLink())return new Map();
+    let bytes=stat.size;
+    for(const entry of readdirSync(assetDir,{withFileTypes:true})){
+      if(!entry.isFile()||! /^[A-Za-z0-9_.-]+\.(js|css)$/.test(entry.name))continue;
+      const path=join(dir,"assets",entry.name);
+      const st=lstatSync(path);bytes+=st.size;if(!st.isFile()||st.isSymbolicLink()||st.size>8*1024*1024||bytes>32*1024*1024||assets.size>128)throw new Error("Application asset limit");
+      assets.set("/assets/"+entry.name,{type:entry.name.endsWith(".js")?"text/javascript; charset=utf-8":"text/css; charset=utf-8",data:readFileSync(path)});
+    }
+    return assets;
+  }catch{return new Map<string,{type:string;data:Buffer}>();}
+}
 export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string}){
   const graph=Graph.parse(graphInput),query=new GraphQuery(graph);
   const symbols=new Map(graph.symbols.map(s=>[s.id,s])),sources=new Map(graph.sources.map(s=>[s.fileId,s]));
+  const assets=webBundle();
   const bootstrap=token(),session=token();let consumed=false,origin="";
   const app=Fastify({logger:false,trustProxy:false,bodyLimit:32*1024,requestTimeout:15000,connectionTimeout:15000});
   const snapshot=(value:string)=>{if(value!==query.snapshotId)throw new ApiError(409,"STALE_SNAPSHOT","Snapshot changed");};
@@ -39,7 +62,7 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     if(req.method!=="GET"&&req.method!=="HEAD"){
       if(req.headers.origin!==origin||req.headers["x-atlas-csrf"]!=="1")throw new ApiError(403,"CSRF_REJECTED","Invalid request origin or CSRF header");
     }
-    if(req.url==="/"&&(req.method==="GET"||req.method==="HEAD"))return;
+    if((req.url==="/"||assets.has(req.url))&&(req.method==="GET"||req.method==="HEAD"))return;
     if(req.url==="/v1/session"&&req.method==="POST")return;
     if(!same(sessionCookie(req.headers.cookie),session))throw new ApiError(401,"SESSION_REQUIRED","Local session required");
   });
@@ -51,7 +74,15 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     return reply.code(500).send({error:{code:"INTERNAL_ERROR",message:"Local API failed"}});
   });
   app.setNotFoundHandler((_req,reply)=>reply.code(404).send({error:{code:"NOT_FOUND",message:"Unknown endpoint"}}));
-  app.get("/",async(_req,reply)=>reply.type("text/html; charset=utf-8").send("<!doctype html><html lang='en'><title>CodeFlow Atlas</title><h1>CodeFlow Atlas</h1><p>Local API preview. Browser interface arrives in the next milestone.</p></html>"));
+  app.get("/",async(_req,reply)=>{
+    const index=assets.get("/");
+    return index?reply.type(index.type).send(index.data):reply.type("text/html; charset=utf-8").send("<!doctype html><title>CodeFlow Atlas</title><h1>CodeFlow Atlas</h1><p>Web build unavailable. Run the project build.</p>");
+  });
+  app.get("/assets/:name",async(req,reply)=>{
+    const asset=assets.get(req.url);
+    if(!asset)throw new ApiError(404,"NOT_FOUND","Unknown application asset");
+    return reply.type(asset.type).send(asset.data);
+  });
   app.post("/v1/session",async(req,reply)=>{
     const body=exact(z.strictObject({token:z.string().length(64)}),req.body);
     if(consumed||!same(body.token,bootstrap))throw new ApiError(401,"BOOTSTRAP_REJECTED","Invalid or consumed bootstrap");
