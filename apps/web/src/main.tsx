@@ -48,10 +48,51 @@ function SourcePreview({request,snapshotId}:{request:SourceRequest;snapshotId:st
     <div className="code-window" tabIndex={0} aria-label="Source code">{lines.slice(start,end).map((line,i)=><div key={i+start} className={i+start+1>=request.span.start.line&&i+start+1<=request.span.end.line?"code-line highlighted":"code-line"}><span>{i+start+1}</span><code>{line.slice(0,1200)}{line.length>1200?" …":""}</code></div>)}</div>
     <small>Lines {start+1}–{end} of {lines.length} · hash verified</small></section>;
 }
+type FileHit={source:Graph["sources"][number];symbolCount:number};
+type Page<T>={items:T[];total:number;nextOffset:number|null};
+function FileNavigator({snapshotId,root,onOpen,onView}:{snapshotId:string;root:string|null;onOpen:(id:string)=>void;onView:(source:Graph["sources"][number])=>void}){
+  const [offset,setOffset]=useState(0),[files,setFiles]=useState<Page<FileHit>|null>(null),[file,setFile]=useState<string|null>(null);
+  const [symbols,setSymbols]=useState<Page<SymbolNode>|null>(null),[symbolOffset,setSymbolOffset]=useState(0);
+  const [fileError,setFileError]=useState(""),[symbolError,setSymbolError]=useState("");
+  useEffect(()=>{
+    const c=new AbortController();setFiles(null);setFileError("");setFile(null);
+    void api<Page<FileHit>>("/v1/files?"+new URLSearchParams({snapshotId,offset:String(offset),limit:"50"}),c.signal)
+      .then(data=>{if(!c.signal.aborted)setFiles(data);}).catch(e=>{if(!isAbort(e))setFileError(fail(e));});
+    return ()=>c.abort();
+  },[snapshotId,offset]);
+  useEffect(()=>{
+    if(!file)return;
+    const c=new AbortController();setSymbols(null);setSymbolError("");
+    void api<Page<SymbolNode>>("/v1/files/"+encodeURIComponent(file)+"/symbols?"+new URLSearchParams({snapshotId,offset:String(symbolOffset),limit:"50"}),c.signal)
+      .then(data=>{if(!c.signal.aborted)setSymbols(data);}).catch(e=>{if(!isAbort(e))setSymbolError(fail(e));});
+    return ()=>c.abort();
+  },[snapshotId,file,symbolOffset]);
+  return <>
+    <div className="result-count">{files?files.total+" indexed files":fileError?"Files unavailable":"Loading files…"}</div>
+    {fileError&&<p className="notice" role="alert">{fileError}</p>}
+    <div className="result-list">
+      {files?.items.map(({source,symbolCount})=><div className="file-item" key={source.fileId}>
+        <button className={"result file-toggle "+(file===source.fileId?"active":"")} aria-expanded={file===source.fileId} onClick={()=>{setSymbols(null);setSymbolOffset(0);setFile(file===source.fileId?null:source.fileId);}}>
+          <span className="kind">{source.language} · {source.parseStatus}</span><strong>{file===source.fileId?"▾":"▸"} {source.relativePath}</strong><small>{symbolCount} symbols</small>
+        </button>
+        {file===source.fileId&&<div className="file-children">
+          <button className="file-source" onClick={()=>onView(source)}>View file source</button>
+          {symbolError&&<p className="notice" role="alert">{symbolError}</p>}
+          {!symbols&&!symbolError&&<p className="muted">Loading symbols…</p>}
+          {symbols?.items.map(s=><button className={"result file-symbol "+(root===s.id?"active":"")} key={s.id} onClick={()=>onOpen(s.id)}><span className="kind">{s.kind}</span><strong>{s.name}</strong><small>Line {s.span.start.line}</small></button>)}
+          {symbols?.total===0&&<p className="muted">No indexed symbols in this file.</p>}
+          {symbols&&(symbolOffset>0||symbols.nextOffset!==null)&&<div className="page-nav"><button disabled={!symbolOffset} onClick={()=>{setSymbols(null);setSymbolOffset(Math.max(0,symbolOffset-50));}}>Prev</button><button disabled={symbols.nextOffset===null} onClick={()=>{if(symbols.nextOffset!==null){setSymbols(null);setSymbolOffset(symbols.nextOffset);}}}>Next</button></div>}
+        </div>}
+      </div>)}
+      {files?.total===0&&<p className="muted empty-list">No supported files indexed in this workspace.</p>}
+    </div>
+    {files&&(offset>0||files.nextOffset!==null)&&<div className="page-nav"><button disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-50))}>Prev</button><span>{offset+1}–{offset+files.items.length}</span><button disabled={files.nextOffset===null} onClick={()=>{if(files.nextOffset!==null)setOffset(files.nextOffset);}}>Next</button></div>}
+  </>;
+}
 function App(){
   const [workspace,setWorkspace]=useState<Workspace|null>(null),[error,setError]=useState(""),[listError,setListError]=useState(""),[flowError,setFlowError]=useState("");
   const [theme,setTheme]=useState<"dark"|"light">("dark");
-  const [query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[tab,setTab]=useState<"entries"|"search">("entries");
+  const [query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[tab,setTab]=useState<"entries"|"search"|"files">("entries");
   const [results,setResults]=useState<Results|null>(null),[root,setRoot]=useState<string|null>(null),[selected,setSelected]=useState<string|null>(null);
   const [mode,setMode]=useState<QueryMode>("calls"),[direction,setDirection]=useState<Direction>("out"),[depth,setDepth]=useState(2);
   const [flow,setFlow]=useState<Flow|null>(null),[busy,setBusy]=useState(false),[listBusy,setListBusy]=useState(false);
@@ -86,6 +127,7 @@ function App(){
         const bootstrap=new URLSearchParams(location.hash.slice(1)).get("bootstrap");
         if(bootstrap){history.replaceState(null,"",location.pathname);await api("/v1/session",controller.signal,{token:bootstrap});}
         const current=await api<Workspace>("/v1/workspaces/current",controller.signal);
+        if(current.counts.entries===0)setTab("files");
         setWorkspace(current);
       }catch(e){if(!isAbort(e))setError(fail(e));}
     }
@@ -93,7 +135,7 @@ function App(){
   },[]);
   useEffect(()=>{document.documentElement.dataset.theme=theme;},[theme]);
   useEffect(()=>{
-    if(!workspace)return;
+    if(!workspace||tab==="files")return;
     const controller=new AbortController();
     setListBusy(true);setListError("");
     const params=new URLSearchParams({snapshotId:workspace.snapshot.id,limit:"50"});
@@ -139,6 +181,10 @@ function App(){
   const chooseEdge=(id:string)=>{setSelectedEdge(id);setSelected(null);setSourceRequest(null);};
   const edge=flow?.edges.find(e=>e.id===selectedEdge);
   const open=(id:string)=>{setRoot(id);chooseNode(id);};
+  const viewFile=(source:Graph["sources"][number])=>{
+    setSelected(null);setSelectedEdge(null);
+    setSourceRequest({fileId:source.fileId,hash:source.contentHash,span:{start:{line:1,column:1},end:{line:1,column:1}}});
+  };
   function submit(e:FormEvent){e.preventDefault();if(query.trim()){setSubmitted(query.trim());setTab("search");}}
   if(error)return <main className="welcome"><div className="logo">A</div><h1>Local session unavailable</h1><p>{error}</p><p>Run <code>codeflow open &lt;path&gt;</code> again and open its new session URL.</p></main>;
   if(!workspace)return <main className="welcome" aria-busy="true"><div className="logo">A</div><h1>Opening workspace</h1><p>Connecting to the local graph engine…</p></main>;
@@ -151,11 +197,12 @@ function App(){
       <aside className="sidebar" aria-label="Workspace navigator">
         <div className="section-label">EXPLORE</div>
         <form className="search" onSubmit={submit}><label htmlFor="search">Search symbols</label><div><input id="search" placeholder="Route, function, file…" value={query} onChange={e=>setQuery(e.target.value)} maxLength={256}/><button type="submit">Go</button></div></form>
-        <div className="tabs"><button className={tab==="entries"?"active":""} onClick={()=>setTab("entries")}>Entries</button><button className={tab==="search"?"active":""} disabled={!submitted} onClick={()=>setTab("search")}>Search</button></div>
+        <div className="tabs"><button className={tab==="files"?"active":""} onClick={()=>setTab("files")}>Files</button><button className={tab==="entries"?"active":""} onClick={()=>setTab("entries")}>Entries</button><button className={tab==="search"?"active":""} disabled={!submitted} onClick={()=>setTab("search")}>Search</button></div>
+        {tab==="files"?<FileNavigator snapshotId={workspace.snapshot.id} root={root} onOpen={open} onView={viewFile}/>:<>
         <div className="result-count">{listBusy?"Loading…":(results?.total??0)+" results"} {results?.cursor?" · first 50":""}</div>
         {listError&&<p role="alert" className="notice">{listError}</p>}
         <div className="result-list">{results?.items.map(item=><button key={item.symbol.id} className={"result "+(root===item.symbol.id?"active":"")} onClick={()=>open(item.symbol.id)}><span className="kind">{String(item.symbol.attributes.framework??item.symbol.kind)}</span><strong>{item.symbol.name}</strong><small>{item.source.relativePath}:{item.symbol.span.start.line}</small></button>)}
-          {!listBusy&&!results?.items.length&&<p className="muted empty-list">No entries found. Search for a function or file.</p>}</div>
+          {!listBusy&&!results?.items.length&&<p className="muted empty-list">{tab==="entries"?"No framework entries found. Browse Files or search for a symbol.":"No matching symbols."}</p>}</div></>}
       </aside>
       <main className="main">
         <div className="toolbar"><div><div className="section-label">GRAPH EXPLORER</div><h1>{flow?name(flow.nodes.find(n=>n.id===flow.roots[0])??flow.nodes[0]!):"Select a starting point"}</h1></div><div className="filters">
@@ -164,7 +211,7 @@ function App(){
           <label>Depth<select value={depth} onChange={e=>setDepth(Number(e.target.value))}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div></div>
         <div className="canvas" ref={canvasRef} aria-busy={busy}>
           {busy&&<span className="canvas-notice">Updating graph…</span>}{flowError&&<span className="canvas-notice error" role="alert">{flowError}</span>}
-          {display&&flow?<ReactFlow key={flow.roots.join(",")+flow.mode+flow.direction+flow.depth} nodes={display.nodes} edges={display.edges} onNodeClick={(_,n)=>chooseNode(n.id)} onEdgeClick={(_,e)=>chooseEdge(e.id)} viewport={viewport} onViewportChange={setViewport} minZoom={0.05} maxZoom={2.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable className={theme}><Background gap={22}/><Controls showInteractive={false}/><MiniMap pannable zoomable style={{width:140,height:88}}/></ReactFlow>:<div className="empty-canvas"><span>⌘</span><h2>Explore your code</h2><p>Choose an entry or search for a symbol to build a bounded flow.</p></div>}
+          {display&&flow?<ReactFlow key={flow.roots.join(",")+flow.mode+flow.direction+flow.depth} nodes={display.nodes} edges={display.edges} onNodeClick={(_,n)=>chooseNode(n.id)} onEdgeClick={(_,e)=>chooseEdge(e.id)} viewport={viewport} onViewportChange={setViewport} minZoom={0.05} maxZoom={2.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable className={theme}><Background gap={22}/><Controls showInteractive={false}/><MiniMap pannable zoomable style={{width:140,height:88}}/></ReactFlow>:<div className="empty-canvas"><span>⌘</span><h2>Explore your code</h2><p>Browse Files, choose an entry or search for a symbol to build a bounded flow.</p></div>}
         </div>
         <div className="graph-footer"><span>{flow?flow.nodes.length+" nodes · "+flow.edges.length+" edges":"No graph selected"}</span><span>{flow?layoutStatus+" · ":""}{flow?.truncated?"Truncated: "+flow.truncationReason:"Static analysis · not a runtime trace"}</span></div>
         <details className="node-list"><summary>Text alternative — graph nodes</summary>{flow?.nodes.map(n=><button key={n.id} onClick={()=>chooseNode(n.id)}>{name(n)} · {n.source?.relativePath??"Boundary"}</button>)}</details>
@@ -177,7 +224,7 @@ function App(){
         </>:edge?<><span className="kind">{edge.resolution}</span><h2>{edge.kind}</h2><p className="muted">{edge.resolution==="resolved"?"Statically resolved relation":"Candidate or boundary; runtime execution not proven"}</p>
           <div className="section-label separated">EVIDENCE · {edge.evidence.length}</div>
           {edge.evidence.slice(0,50).map((ev,i)=><div className="evidence" key={i}><strong>{ev.ruleId} · {ev.adapterVersion}</strong><p>{ev.rationale}</p><small>Line {ev.span.start.line}:{ev.span.start.column}</small><button onClick={()=>setSourceRequest({fileId:ev.fileId,span:ev.span,hash:ev.sourceHash})}>View evidence {i+1}</button></div>)}
-          {edge.evidence.length>50&&<p className="muted">Showing first 50 evidence sites.</p>}</>:<p className="muted">Select a node or edge to inspect its context.</p>}
+          {edge.evidence.length>50&&<p className="muted">Showing first 50 evidence sites.</p>}</>:sourceRequest?null:<p className="muted">Select a node, edge or file to inspect its context.</p>}
         {sourceRequest&&<SourcePreview key={sourceRequest.fileId+":"+sourceRequest.span.start.line+":"+sourceRequest.span.start.column+":"+sourceRequest.hash} request={sourceRequest} snapshotId={workspace.snapshot.id}/>}</aside>
     </div>
     <footer className="bottom"><span><i className="local-dot"/> Local only · no telemetry</span><span>{workspace.snapshot.coverage.parsed}/{workspace.snapshot.coverage.eligible} files parsed · {workspace.counts.symbols} symbols · {workspace.counts.entries} entries</span></footer>

@@ -20,6 +20,7 @@ const graphRequest=z.discriminatedUnion("operation",[
 ]);
 const search=z.strictObject({q:text,snapshotId:id,limit:z.coerce.number().int().min(1).max(200).optional(),cursor:text.optional(),language:language.optional()});
 const entries=z.strictObject({snapshotId:id,framework:text.optional(),entryType:text.optional(),method:text.optional(),query:text.optional(),language:language.optional(),limit:z.coerce.number().int().min(1).max(200).optional(),cursor:text.optional()});
+const page=z.strictObject({snapshotId:id,offset:z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),limit:z.coerce.number().int().min(1).max(200).optional()});
 const diag=z.strictObject({offset:z.coerce.number().int().min(0).optional(),limit:z.coerce.number().int().min(1).max(500).optional(),severity:z.enum(["info","warning","error"]).optional()});
 const token=()=>randomBytes(32).toString("hex");
 function same(a:unknown,b:string){return typeof a==="string"&&a.length===b.length&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));}
@@ -48,6 +49,15 @@ function webBundle(){
 export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string}){
   const graph=Graph.parse(graphInput),query=new GraphQuery(graph);
   const symbols=new Map(graph.symbols.map(s=>[s.id,s])),sources=new Map(graph.sources.map(s=>[s.fileId,s]));
+  const cmp=(a:string,b:string)=>a<b?-1:a>b?1:0;
+  const fileSymbols=new Map<string,Graph["symbols"]>();
+  for(const s of graph.symbols){const list=fileSymbols.get(s.fileId)??[];list.push(s);fileSymbols.set(s.fileId,list);}
+  for(const list of fileSymbols.values())list.sort((a,b)=>a.span.start.line-b.span.start.line||a.span.start.column-b.span.start.column||cmp(a.id,b.id));
+  const files=[...graph.sources].sort((a,b)=>cmp(a.relativePath,b.relativePath)).map(source=>({source,symbolCount:fileSymbols.get(source.fileId)?.length??0}));
+  const paginate=<T>(items:T[],offset=0,limit=50)=>{
+    const end=Math.min(items.length,offset+limit);
+    return {snapshotId:query.snapshotId,total:items.length,items:items.slice(offset,end),nextOffset:end<items.length?end:null};
+  };
   const assets=webBundle();
   const bootstrap=token(),session=token();let consumed=false,origin="";
   const app=Fastify({logger:false,trustProxy:false,bodyLimit:32*1024,requestTimeout:15000,connectionTimeout:15000});
@@ -90,6 +100,15 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     return reply.header("Set-Cookie","atlas_session="+session+"; HttpOnly; SameSite=Strict; Path=/").send({ok:true});
   });
   app.get("/v1/workspaces/current",async()=>({name:options.workspaceName,snapshot:graph.snapshot,counts:{symbols:graph.symbols.length,edges:graph.edges.length,entries:graph.symbols.filter(s=>s.kind==="entry").length}}));
+  app.get("/v1/files",async req=>{
+    const q=exact(page,req.query);snapshot(q.snapshotId);
+    return paginate(files,q.offset,q.limit);
+  });
+  app.get("/v1/files/:fileId/symbols",async req=>{
+    const {fileId}=exact(z.strictObject({fileId:id}),req.params),q=exact(page,req.query);snapshot(q.snapshotId);
+    if(!sources.has(fileId))throw new ApiError(404,"NOT_FOUND","Unknown indexed file");
+    return paginate(fileSymbols.get(fileId)??[],q.offset,q.limit);
+  });
   app.get("/v1/search",async req=>{
     const {q,snapshotId,...opts}=exact(search,req.query);snapshot(snapshotId);
     return query.search(q,opts as Parameters<GraphQuery["search"]>[1]);

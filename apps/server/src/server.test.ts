@@ -23,6 +23,7 @@ test("real loopback API: one-time bootstrap, host/origin/CSRF guards and bounded
   const asset=await fetch(url(script));assert.equal(asset.status,200);assert.match(asset.headers.get("content-type")!,/javascript/);
   assert.equal((await fetch(url("/assets/missing.js"))).status,401);
   assert.equal((await fetch(url("/v1/workspaces/current"))).status,401);
+  assert.equal((await fetch(url("/v1/files?snapshotId=snap1"))).status,401);
   assert.equal((await post("/v1/session",{token},{Origin:"http://evil.test"})).status,403);
   assert.equal((await post("/v1/session",{token},{"X-Atlas-CSRF":"0"})).status,403);
   const session=await post("/v1/session",{token});assert.equal(session.status,200);
@@ -38,6 +39,14 @@ test("real loopback API: one-time bootstrap, host/origin/CSRF guards and bounded
   const current=await fetch(url("/v1/workspaces/current"),{headers:{Cookie}});
   assert.equal(current.status,200);assert.equal(current.headers.get("cache-control"),"no-store");assert.match(current.headers.get("content-security-policy")!,/frame-ancestors 'none'/);
   assert.equal((await current.json() as {snapshot:{id:string}}).snapshot.id,"snap1");
+  const files=await fetch(url("/v1/files?snapshotId=snap1&limit=1"),{headers:{Cookie}});
+  assert.equal(files.status,200);
+  const listed=await files.json() as {total:number;items:{source:{relativePath:string};symbolCount:number}[];nextOffset:number|null};
+  assert.equal(listed.total,1);assert.equal(listed.items[0]?.source.relativePath,"src/a.ts");assert.equal(listed.items[0]?.symbolCount,1);assert.equal(listed.nextOffset,null);
+  const syms=await fetch(url("/v1/files/f1/symbols?snapshotId=snap1"),{headers:{Cookie}});
+  assert.equal(syms.status,200);assert.equal((await syms.json() as {items:{id:string}[]}).items[0]?.id,"a");
+  for(const [path,status] of [["/v1/files?snapshotId=stale",409],["/v1/files?snapshotId=snap1&limit=201",400],["/v1/files/unknown/symbols?snapshotId=snap1",404],["/v1/files?snapshotId=snap1&path=../private",400]] as const)
+    assert.equal((await fetch(url(path),{headers:{Cookie}})).status,status);
   const search=await fetch(url("/v1/search?q=run&snapshotId=snap1"),{headers:{Cookie}});
   assert.equal(search.status,200);assert.equal((await search.json() as {total:number}).total,1);
   assert.equal((await fetch(url("/v1/search?q=run&snapshotId=stale"),{headers:{Cookie}})).status,409);
