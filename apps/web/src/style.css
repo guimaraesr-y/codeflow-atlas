@@ -12,3 +12,5 @@ button.relation{width:100%;text-align:left;background:var(--panel)}button.relati
 .react-flow__node.cfg-branch,.react-flow__node.cfg-loop{border-color:#c09b55}.react-flow__node.cfg-return,.react-flow__node.cfg-exit{border-color:#58b89a}.react-flow__node.cfg-throw{border-color:#d48a88}.react-flow__node.cfg-unsupported{border-style:dashed}
 
 .path-bar{display:flex;align-items:center;gap:10px;padding:9px 16px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}.path-bar>div{display:flex;flex-direction:column;gap:3px;min-width:0;max-width:40%}.path-bar strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.path-bar p{flex:1;font-size:11px}.path-bar button{margin-left:auto;font-size:11px}.path-actions{display:flex;flex-direction:column;gap:7px}
+
+.file-graph-button{width:100%;text-align:left;color:var(--accent);font-weight:650;margin-top:6px}
