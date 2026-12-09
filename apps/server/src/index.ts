@@ -3,7 +3,7 @@ import {randomBytes,timingSafeEqual} from "node:crypto";
 import {readFileSync,readdirSync,lstatSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {join} from "node:path";
-import {Graph,EdgeKind,Resolution,PortableView,WorkspacePreferences,type StoredView,type Source} from "@codeflow/contracts";
+import {Graph,EdgeKind,Resolution,PortableView,WorkspacePreferences,IndexProgress,type StoredView,type Source} from "@codeflow/contracts";
 import {GraphQuery,QueryError} from "@codeflow/query";
 import {z} from "zod";
 
@@ -62,8 +62,8 @@ function describeDiagnostic(d:Graph["diagnostics"][number],sources:Map<string,So
   const relativePath=d.fileId?sources.get(d.fileId)?.relativePath:undefined;
   return {...d,message:d.message.slice(0,1000),...(relativePath?{relativePath}:{})};
 }
-type Job={failure?:{coverage:Graph["snapshot"]["coverage"];total:number;items:DiagnosticItem[]};id:string;status:JobStatus;startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
-export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:()=>Promise<Graph>;publishReindex?:(graph:Graph)=>Graph;preferences?:{read:()=>WorkspacePreferences;save:(prefs:WorkspacePreferences)=>WorkspacePreferences};views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
+type Job={progress?:IndexProgress;failure?:{coverage:Graph["snapshot"]["coverage"];total:number;items:DiagnosticItem[]};id:string;status:JobStatus;startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
+export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:(progress:(event:IndexProgress)=>void)=>Promise<Graph>;publishReindex?:(graph:Graph)=>Graph;preferences?:{read:()=>WorkspacePreferences;save:(prefs:WorkspacePreferences)=>WorkspacePreferences};views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
   let {graph,query,symbols,sources,fileSymbols,files}=graphState(graphInput);
   let job:Job|null=null,closing=false;
   const active=()=>job?.status==="running"||job?.status==="cancelling";
@@ -128,7 +128,13 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     if(active())throw new ApiError(409,"JOB_ACTIVE","An indexing job is already active");
     const current:Job={id:token(),status:"running",startedAt:new Date().toISOString(),snapshotId:query.snapshotId};
     job=current;
-    void Promise.resolve().then(()=>options.reindex!()).then(next=>{
+    const phases=["discovery","typescript","python","integrations","validation"] as const;
+    void Promise.resolve().then(()=>options.reindex!(event=>{
+      const parsed=IndexProgress.safeParse(event);
+      if(!parsed.success||current.status!=="running"||closing)return;
+      if(current.progress&&phases.indexOf(parsed.data.phase)<phases.indexOf(current.progress.phase))return;
+      current.progress=parsed.data;
+    })).then(next=>{
       if(current.status==="cancelling"||closing){current.status="cancelled";return;}
       const candidate=graphState(next);
       if(candidate.graph.snapshot.status!=="complete"){

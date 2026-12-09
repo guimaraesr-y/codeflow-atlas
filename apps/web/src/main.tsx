@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useState,useRef,useLayoutEffect,type FormEvent} from "react";
 import {createRoot} from "react-dom/client";
 import {ReactFlow,Background,Controls,MiniMap,MarkerType,Position,type Viewport,type Node,type Edge} from "@xyflow/react";
-import type {Graph,SymbolNode,StoredView,WorkspacePreferences} from "@codeflow/contracts";
+import type {Graph,SymbolNode,StoredView,WorkspacePreferences,IndexProgress} from "@codeflow/contracts";
 import type {GraphQuery,QueryMode,Direction} from "@codeflow/query";
 import "@xyflow/react/dist/style.css";
 import "./style.css";
@@ -12,8 +12,17 @@ type Workspace={name:string;snapshot:Graph["snapshot"];capabilities?:{reindex:bo
 type DiagnosticItem=Graph["diagnostics"][number]&{relativePath?:string};
 type Coverage=Graph["snapshot"]["coverage"];
 type ReindexFailure={coverage:Coverage;total:number;items:DiagnosticItem[]};
-type IndexJob={failure?:ReindexFailure;id:string;status:"running"|"cancelling"|"cancelled"|"completed"|"failed";startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
+type IndexJob={progress?:IndexProgress;failure?:ReindexFailure;id:string;status:"running"|"cancelling"|"cancelled"|"completed"|"failed";startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
 type JobResponse={job:IndexJob|null};
+const phaseLabels={discovery:"Discovering files",typescript:"Analyzing JavaScript / TypeScript",python:"Analyzing Python",integrations:"Linking integrations",validation:"Validating graph"} satisfies Record<IndexProgress["phase"],string>;
+function IndexPhases({job}:{job:IndexJob}){
+  const phases=Object.keys(phaseLabels) as IndexProgress["phase"][];
+  const at=job.progress?phases.indexOf(job.progress.phase):-1;
+  return <div className="index-phases" aria-label="Indexing phases">
+    {phases.map((phase,i)=><span key={phase} className={i<at||job.status==="completed"?"phase-done":i===at?"phase-current":""} aria-current={i===at&&job.status==="running"?"step":undefined}>{i<at||job.status==="completed"?"✓ ":i===at?"● ":"○ "}{phaseLabels[phase]}</span>)}
+    {job.progress?.files!==undefined&&<small>{job.progress.files} files in this phase scope (not files completed)</small>}
+  </div>;
+}
 type GraphFilter={resolutions?:Graph["edges"][number]["resolution"][];languages?:Graph["sources"][number]["language"][];pathPrefix?:string;includeTests?:boolean;includeBoundaries?:boolean};
 const emptyFilter:GraphFilter={};
 const confidenceOptions=["resolved","inferred","ambiguous","unresolved","external"] as const;
@@ -530,6 +539,7 @@ function App(){
     {canReindex&&(job||jobError)&&<div className="job-banner">
       <div role="status" aria-live="polite"><strong>{job?.status==="running"?"Indexing workspace":job?.status==="cancelling"?"Cancelling indexing":job?.status==="cancelled"?"Indexing cancelled":job?.status==="failed"?"Indexing failed":job?.status==="completed"?"Indexing completed":"Indexing status"}</strong>
       <span>{job?.status==="running"?"Previous snapshot remains available.":job?.status==="cancelling"?"Result will be discarded when the worker finishes.":job?.status==="cancelled"?"Previous snapshot retained.":job?.status==="failed"?job.error:job?.status==="completed"?(job.resultSnapshotId===snapshotId?"Current snapshot is up to date.":"Loading new snapshot…"):""}</span></div>
+        {job&&<IndexPhases job={job}/>}
       {job?.status==="running"&&<button disabled={jobPending} onClick={()=>void jobRequest(true)}>Cancel indexing</button>}
       {job?.failure&&<button onClick={()=>setTab("diagnostics")}>View failure diagnostics</button>}{jobError&&<p role="alert" className="notice">{jobError}</p>}
     </div>}

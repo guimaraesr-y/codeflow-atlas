@@ -72,14 +72,14 @@ test("reindex jobs publish only complete snapshots, retain old reads and cancel 
   let resolveJob:(g:Graph)=>void=()=>{},rejectJob:()=>void=()=>{};
   const published:string[]=[];
   let failPublish=false;
-  const server=await startServer(graph(),{workspaceName:"fixture",publishReindex:g=>{if(failPublish)throw new Error("disk unavailable");published.push(g.snapshot.id);return g;},reindex:()=>new Promise<Graph>((resolve,reject)=>{resolveJob=resolve;rejectJob=()=>reject(new Error("failure"));})});
+  const server=await startServer(graph(),{workspaceName:"fixture",publishReindex:g=>{if(failPublish)throw new Error("disk unavailable");published.push(g.snapshot.id);return g;},reindex:progress=>new Promise<Graph>((resolve,reject)=>{progress({phase:"discovery"});progress({phase:"typescript",files:1});progress({phase:"discovery"});resolveJob=resolve;rejectJob=()=>reject(new Error("failure"));})});
   t.after(()=>server.close());
   const post=(path:string,body:unknown,cookie?:string)=>fetch(server.origin+path,{method:"POST",headers:{"Content-Type":"application/json","Origin":server.origin,"X-Atlas-CSRF":"1",...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)});
   const session=await post("/v1/session",{token:new URL(server.launchUrl).hash.slice("#bootstrap=".length)});
   const cookie=session.headers.get("set-cookie")!.split(";")[0]!;
   const get=async(path:string)=>fetch(server.origin+path,{headers:{Cookie:cookie}});
   const current=async()=>(await (await get("/v1/workspaces/current")).json() as {snapshot:{id:string}}).snapshot.id;
-  type Job={id:string;status:string;resultSnapshotId?:string;failure?:{items:{relativePath?:string;code:string}[];total:number}};
+  type Job={id:string;status:string;progress?:{phase:string;files?:number};resultSnapshotId?:string;failure?:{items:{relativePath?:string;code:string}[];total:number}};
   const status=async()=>(await (await get("/v1/jobs/current")).json() as {job:Job|null}).job;
   const start=async(snapshotId:string)=>{
     const response=await post("/v1/jobs/reindex",{snapshotId},cookie);assert.equal(response.status,202);
@@ -93,6 +93,7 @@ test("reindex jobs publish only complete snapshots, retain old reads and cancel 
   assert.equal((await fetch(server.origin+"/v1/jobs/current")).status,401);
   assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1",root:"elsewhere"},cookie)).status,400);
   const first=await start("snap1");
+  assert.deepEqual((await status())?.progress,{phase:"typescript",files:1});
   assert.equal(await current(),"snap1");
   assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1"},cookie)).status,409);
   assert.equal((await post("/v1/jobs/"+first.id+"/cancel",{},cookie)).status,202);

@@ -16,7 +16,7 @@ try{
   const graph=indexWorkspace(repo);
   assert.equal(graph.snapshot.status,"complete",JSON.stringify(graph.diagnostics));
   let release;
-  const reindex=async()=>{await new Promise(resolve=>{release=resolve;});return reindexWorkspace(repo);};
+  const reindex=async progress=>{progress({phase:"discovery"});await new Promise(resolve=>{release=resolve;});return reindexWorkspace(repo,progress);};
   server=await startServer(graph,{workspaceName:"Orders demo",readSource:s=>readIndexedSource(repo,s),reindex});
   browser=await chromium.launch({channel:process.env.ATLAS_BROWSER_CHANNEL||"msedge",headless:true});
   const page=await browser.newPage({viewport:{width:1280,height:720}});
@@ -82,6 +82,7 @@ try{
   writeFileSync(join(repo,"api.ts"),"export function refreshed(){return 42;}");
   await page.getByRole("button",{name:"Reindex",exact:true}).click();
   await page.getByText("Indexing workspace",{exact:true}).waitFor();
+  await page.locator(".index-phases [aria-current=step]").filter({hasText:"Discovering files"}).waitFor();
   assert.equal(await page.locator(".workspace-title small").innerText(),oldSnapshot);
   await page.getByRole("button",{name:"Cancel indexing",exact:true}).click();
   await page.getByText("Cancelling indexing",{exact:true}).waitFor();
@@ -95,6 +96,7 @@ try{
   await page.getByText("Indexing workspace",{exact:true}).waitFor();
   release();
   await page.getByText("Current snapshot is up to date.",{exact:true}).waitFor({timeout:20000});
+  assert.equal(await page.locator(".index-phases .phase-done").count(),5);
   assert.notEqual(await page.locator(".workspace-title small").innerText(),oldSnapshot);
   await page.getByText("1 indexed files",{exact:true}).waitFor();
   await page.locator(".file-toggle").filter({hasText:"api.ts"}).click();
@@ -113,7 +115,7 @@ try{
   await page.getByLabel("Diagnostic severity",{exact:true}).selectOption("error");
   await page.getByText("No diagnostics for this filter.",{exact:true}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-  console.log(JSON.stringify({diagnosticsUI:true,partialReindexDetails:true,reindexUI:true,reindexCancel:true,reindexReload:true,staleSourceRejected:true,browser:"installed Chromium",routeNodes:3,searchNodes:2,sessionReload:true,lightMode:true,elkLayout:true,sourceEvidence:true,mobileNoHorizontalOverflow:true,errors,externalRequests:external.length}));
+  console.log(JSON.stringify({indexPhases:true,diagnosticsUI:true,partialReindexDetails:true,reindexUI:true,reindexCancel:true,reindexReload:true,staleSourceRejected:true,browser:"installed Chromium",routeNodes:3,searchNodes:2,sessionReload:true,lightMode:true,elkLayout:true,sourceEvidence:true,mobileNoHorizontalOverflow:true,errors,externalRequests:external.length}));
 }finally{
   await browser?.close();
   await server?.close();

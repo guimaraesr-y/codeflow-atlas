@@ -64,6 +64,10 @@ export const PortableView=z.strictObject({schemaVersion:z.literal(1),name:z.stri
   fileGraph:z.boolean(),fileMode:viewMode,pathPair:z.strictObject({from:id,to:id}).nullable(),pathDepth:z.number().int().min(1).max(100),
   cfgOwnerId:id.nullable(),groupMode:z.enum(["none","file","directory"])}).refine(v=>Number(v.fileGraph)+Number(!!v.pathPair)+Number(!!v.cfgOwnerId)<=1&&(v.fileGraph||v.root!==null),"Invalid view mode");
 export type PortableView=z.infer<typeof PortableView>;
+export const IndexPhase=z.enum(["discovery","typescript","python","integrations","validation"]);
+export type IndexPhase=z.infer<typeof IndexPhase>;
+export const IndexProgress=z.strictObject({phase:IndexPhase,files:z.number().int().min(0).max(50000).optional()});
+export type IndexProgress=z.infer<typeof IndexProgress>;
 export const WorkspacePreferences=z.strictObject({theme:z.enum(["dark","light"]),defaultDepth:z.number().int().min(1).max(6)});
 export type WorkspacePreferences=z.infer<typeof WorkspacePreferences>;
 export const defaultPreferences:WorkspacePreferences={theme:"dark",defaultDepth:2};

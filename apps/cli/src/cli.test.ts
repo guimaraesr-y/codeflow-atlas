@@ -99,7 +99,9 @@ test("reindex worker reads current workspace in an isolated thread",async t=>{
   const {realpathSync}=await import("node:fs"),{reindexWorkspace}=await import("./reindex.js");
   const root=realpathSync(mkdtempSync(join(tmpdir(),"atlas-reindex-")));t.after(()=>rmSync(root,{recursive:true,force:true}));
   writeFileSync(join(root,"a.ts"),"export function before(){}");
-  const a=await reindexWorkspace(root);assert.equal(a.snapshot.status,"complete");
+  const phases:string[]=[];
+  const a=await reindexWorkspace(root,event=>phases.push(event.phase));assert.equal(a.snapshot.status,"complete");
+  assert.deepEqual(phases,["discovery","typescript","python","integrations","validation"]);
   writeFileSync(join(root,"a.ts"),"export function after(){}");
   const b=await reindexWorkspace(root);assert.notEqual(a.snapshot.id,b.snapshot.id);
   assert.ok(b.symbols.some(s=>s.name==="after"));assert.ok(!b.symbols.some(s=>s.name==="before"));
