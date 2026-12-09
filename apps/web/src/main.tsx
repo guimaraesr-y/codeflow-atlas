@@ -1,14 +1,14 @@
 import {useEffect,useMemo,useState,useRef,useLayoutEffect,type FormEvent} from "react";
 import {createRoot} from "react-dom/client";
 import {ReactFlow,Background,Controls,MiniMap,MarkerType,Position,type Viewport,type Node,type Edge} from "@xyflow/react";
-import type {Graph,SymbolNode,StoredView} from "@codeflow/contracts";
+import type {Graph,SymbolNode,StoredView,WorkspacePreferences} from "@codeflow/contracts";
 import type {GraphQuery,QueryMode,Direction} from "@codeflow/query";
 import "@xyflow/react/dist/style.css";
 import "./style.css";
 import type {Point,LayoutRequest,LayoutResponse} from "./layout.worker";
 import {downloadText,exportDiagram} from "./export-view";
 
-type Workspace={name:string;snapshot:Graph["snapshot"];capabilities?:{reindex:boolean;savedViews?:boolean};counts:{symbols:number;edges:number;entries:number}};
+type Workspace={name:string;snapshot:Graph["snapshot"];capabilities?:{reindex:boolean;savedViews?:boolean;preferences?:boolean};counts:{symbols:number;edges:number;entries:number}};
 type DiagnosticItem=Graph["diagnostics"][number]&{relativePath?:string};
 type Coverage=Graph["snapshot"]["coverage"];
 type ReindexFailure={coverage:Coverage;total:number;items:DiagnosticItem[]};
@@ -249,6 +249,8 @@ function App(){
   const [job,setJob]=useState<IndexJob|null>(null),[jobError,setJobError]=useState(""),[jobPending,setJobPending]=useState(false);
   const jobEpoch=useRef(0),jobAction=useRef(false);
   const [theme,setTheme]=useState<"dark"|"light">("dark");
+  const [defaultDepth,setDefaultDepth]=useState(2),[prefBusy,setPrefBusy]=useState(false),[prefError,setPrefError]=useState("");
+  const prefLock=useRef(false);
   const [query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[tab,setTab]=useState<"entries"|"search"|"files"|"diagnostics">("entries");
   const [results,setResults]=useState<Results|null>(null),[root,setRoot]=useState<string|null>(null),[selected,setSelected]=useState<string|null>(null);
   const [mode,setMode]=useState<QueryMode>("calls"),[direction,setDirection]=useState<Direction>("out"),[depth,setDepth]=useState(2);
@@ -295,6 +297,11 @@ function App(){
         const bootstrap=new URLSearchParams(location.hash.slice(1)).get("bootstrap");
         if(bootstrap){history.replaceState(null,"",location.pathname);await api("/v1/session",controller.signal,{token:bootstrap});}
         const current=await api<Workspace>("/v1/workspaces/current",controller.signal);
+        if(current.capabilities?.preferences){
+          try{const prefs=await api<WorkspacePreferences>("/v1/preferences",controller.signal);if(controller.signal.aborted)return;setTheme(prefs.theme);setDefaultDepth(prefs.defaultDepth);setDepth(prefs.defaultDepth);}
+          catch(e){if(isAbort(e))return;setPrefError(fail(e));}
+        }
+        if(controller.signal.aborted)return;
         if(current.counts.entries===0)setTab("files");
         setWorkspace(current);
       }catch(e){if(!isAbort(e))setError(fail(e));}
@@ -302,6 +309,16 @@ function App(){
     void boot();return ()=>controller.abort();
   },[]);
   useEffect(()=>{document.documentElement.dataset.theme=theme;},[theme]);
+  async function updatePreferences(prefs:WorkspacePreferences){
+    if(prefLock.current)return;
+    if(!workspace?.capabilities?.preferences){setTheme(prefs.theme);setDefaultDepth(prefs.defaultDepth);return;}
+    prefLock.current=true;setPrefBusy(true);setPrefError("");
+    try{
+      const saved=await api<WorkspacePreferences>("/v1/preferences",undefined,prefs);
+      setTheme(saved.theme);setDefaultDepth(saved.defaultDepth);
+    }catch(e){setPrefError(fail(e));}
+    finally{prefLock.current=false;setPrefBusy(false);}
+  }
   const snapshotId=workspace?.snapshot.id,canReindex=workspace?.capabilities?.reindex===true;
   useEffect(()=>{
     if(!snapshotId||!canReindex)return;
@@ -507,8 +524,9 @@ function App(){
   return <div className="shell">
     <header className="topbar"><div className="brand"><span className="logo">A</span><span><strong>CodeFlow Atlas</strong><small>LOCAL WORKSPACE</small></span></div>
       <div className="workspace-title"><span>{workspace.name}</span><small>Snapshot {workspace.snapshot.id.slice(-8)}</small></div>
-      <div className="top-right">{canReindex&&<button disabled={jobPending||jobActive} onClick={()=>void jobRequest(false)}>Reindex</button>}<span className={"status "+workspace.snapshot.status}><i/>{workspace.snapshot.status}</span><button onClick={()=>setTheme(theme==="dark"?"light":"dark")} aria-label="Toggle color theme">{theme==="dark"?"Light mode":"Dark mode"}</button></div>
+      <div className="top-right">{canReindex&&<button disabled={jobPending||jobActive} onClick={()=>void jobRequest(false)}>Reindex</button>}<span className={"status "+workspace.snapshot.status}><i/>{workspace.snapshot.status}</span><button disabled={prefBusy} onClick={()=>void updatePreferences({theme:theme==="dark"?"light":"dark",defaultDepth})} aria-label="Toggle color theme">{theme==="dark"?"Light mode":"Dark mode"}</button></div>
     </header>
+    {prefError&&<div className="notice" role="alert">Preferences: {prefError}</div>}
     {canReindex&&(job||jobError)&&<div className="job-banner">
       <div role="status" aria-live="polite"><strong>{job?.status==="running"?"Indexing workspace":job?.status==="cancelling"?"Cancelling indexing":job?.status==="cancelled"?"Indexing cancelled":job?.status==="failed"?"Indexing failed":job?.status==="completed"?"Indexing completed":"Indexing status"}</strong>
       <span>{job?.status==="running"?"Previous snapshot remains available.":job?.status==="cancelling"?"Result will be discarded when the worker finishes.":job?.status==="cancelled"?"Previous snapshot retained.":job?.status==="failed"?job.error:job?.status==="completed"?(job.resultSnapshotId===snapshotId?"Current snapshot is up to date.":"Loading new snapshot…"):""}</span></div>
@@ -517,7 +535,7 @@ function App(){
     </div>}
     <div className="columns">
       <aside className="sidebar" aria-label="Workspace navigator">
-        <div className="section-label">EXPLORE</div><button className="file-graph-button" aria-pressed={tab==="diagnostics"} onClick={()=>setTab("diagnostics")}>Diagnostics</button><button className="file-graph-button" onClick={openFileGraph} disabled={fileGraphActive}>File graph</button>
+        <div className="section-label">EXPLORE</div><details className="preferences"><summary>Preferences</summary><label>Default graph depth <select aria-label="Default graph depth" disabled={prefBusy} value={defaultDepth} onChange={e=>void updatePreferences({theme,defaultDepth:Number(e.target.value)})}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label><p className="muted">Applied when opening a new session. {workspace.capabilities?.preferences?"Stored locally for this workspace.":"Session only; use --cache to persist."}</p></details><button className="file-graph-button" aria-pressed={tab==="diagnostics"} onClick={()=>setTab("diagnostics")}>Diagnostics</button><button className="file-graph-button" onClick={openFileGraph} disabled={fileGraphActive}>File graph</button>
         <form className="search" onSubmit={submit}><label htmlFor="search">Search symbols</label><div><input id="search" placeholder="Route, function, file…" value={query} onChange={e=>setQuery(e.target.value)} maxLength={256}/><button type="submit">Go</button></div></form>
         <div className="tabs"><button className={tab==="files"?"active":""} onClick={()=>setTab("files")}>Files</button><button className={tab==="entries"?"active":""} onClick={()=>setTab("entries")}>Entries</button><button className={tab==="search"?"active":""} disabled={!submitted} onClick={()=>setTab("search")}>Search</button></div>
         {tab==="diagnostics"?<DiagnosticsPanel key={workspace.snapshot.id} workspace={workspace} job={job}/>:tab==="files"?<FileNavigator key={workspace.snapshot.id} snapshotId={workspace.snapshot.id} root={root} onOpen={open} onView={viewFile}/>:<>

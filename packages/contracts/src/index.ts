@@ -64,6 +64,9 @@ export const PortableView=z.strictObject({schemaVersion:z.literal(1),name:z.stri
   fileGraph:z.boolean(),fileMode:viewMode,pathPair:z.strictObject({from:id,to:id}).nullable(),pathDepth:z.number().int().min(1).max(100),
   cfgOwnerId:id.nullable(),groupMode:z.enum(["none","file","directory"])}).refine(v=>Number(v.fileGraph)+Number(!!v.pathPair)+Number(!!v.cfgOwnerId)<=1&&(v.fileGraph||v.root!==null),"Invalid view mode");
 export type PortableView=z.infer<typeof PortableView>;
+export const WorkspacePreferences=z.strictObject({theme:z.enum(["dark","light"]),defaultDepth:z.number().int().min(1).max(6)});
+export type WorkspacePreferences=z.infer<typeof WorkspacePreferences>;
+export const defaultPreferences:WorkspacePreferences={theme:"dark",defaultDepth:2};
 export type StoredView={id:string;createdAt:string;view:PortableView};
 export const SavedView = z.strictObject({
   id, snapshotId: id, roots: z.array(id).min(1), mode: z.enum(["calls","impact","path","control","dependencies","integrations"]),

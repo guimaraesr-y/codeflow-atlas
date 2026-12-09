@@ -128,13 +128,27 @@ assert.equal(mixedGraph.symbols.filter(s=>s.kind==="entry").length,0);
 const viewCache=mkdtempSync(join(tmpdir(),"atlas-view-cache-"));
 let mixedServer,mixedBrowser;
 try{
-  mixedServer=await startServer(mixedGraph,{workspaceName:"mixed",readSource:s=>readIndexedSource(mixed,s),views:persistentViews(mixed,viewCache)});
+  const persistence=persistentViews(mixed,viewCache);
+  mixedServer=await startServer(mixedGraph,{workspaceName:"mixed",readSource:s=>readIndexedSource(mixed,s),views:persistence,preferences:{read:persistence.readPreferences,save:persistence.savePreferences}});
   mixedBrowser=await chromium.launch({channel:process.env.ATLAS_BROWSER_CHANNEL||"msedge",headless:true});
   const page=await mixedBrowser.newPage({viewport:{width:1280,height:720}});
   const errors=[],external=[];
   page.on("pageerror",e=>errors.push(e.message));
   page.on("request",req=>{if(!req.url().startsWith(mixedServer.origin+"/")&&!req.url().startsWith("data:"))external.push(req.url());});
   await page.goto(mixedServer.launchUrl);
+  await page.getByRole("button",{name:"Toggle color theme"}).click();
+  await page.waitForFunction(()=>document.documentElement.dataset.theme==="light");
+  await page.getByText("Preferences",{exact:true}).click();
+  await page.getByLabel("Default graph depth",{exact:true}).selectOption("4");
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Default graph depth"]')?.value==="4");
+  assert.deepEqual(persistence.readPreferences(),{theme:"light",defaultDepth:4});
+  await page.reload();
+  await page.waitForFunction(()=>document.documentElement.dataset.theme==="light");
+  await page.getByText("Preferences",{exact:true}).click();
+  assert.equal(await page.getByLabel("Default graph depth",{exact:true}).inputValue(),"4");
+  await page.getByLabel("Default graph depth",{exact:true}).selectOption("2");
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Default graph depth"]')?.value==="2");
+  await page.getByText("Preferences",{exact:true}).click();
   await page.getByText("3 indexed files",{exact:true}).waitFor();
   assert.equal(await page.getByRole("button",{name:"Files",exact:true}).getAttribute("class"),"active");
   const expected=["python/worker.py","src/orders.ts","src/repository.ts"];
@@ -245,7 +259,7 @@ try{
   await page.getByRole("button",{name:"Files",exact:true}).click();
   await page.getByText("3 indexed files",{exact:true}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-  console.log(JSON.stringify({mixedFixture:true,sqliteViews:true,portableViews:true,diagramExports:true,history:true,grouping:true,graphFilters:true,fileGraph:true,fileGraphEvidence:true,fileGraphEmpty:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
+  console.log(JSON.stringify({mixedFixture:true,sqlitePreferences:true,sqliteViews:true,portableViews:true,diagramExports:true,history:true,grouping:true,graphFilters:true,fileGraph:true,fileGraphEvidence:true,fileGraphEmpty:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
   if(process.env.ATLAS_SMOKE_SCREENSHOTS){
     await page.locator(".file-toggle").filter({hasText:"src/orders.ts"}).click();
     await page.locator(".file-symbol").filter({hasText:"createOrder"}).click();

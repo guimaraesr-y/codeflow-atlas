@@ -2,7 +2,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,randomUUID} from "node:crypto";
 import {lstatSync,realpathSync,openSync,closeSync,constants} from "node:fs";
 import {resolve,relative,isAbsolute,sep,join} from "node:path";
-import {Graph,PortableView,type StoredView} from "@codeflow/contracts";
+import {Graph,PortableView,type StoredView,WorkspacePreferences,defaultPreferences} from "@codeflow/contracts";
 
 const version=2, maxBytes=128*1024*1024, retention=3;
 const hash=(s:string)=>createHash("sha256").update(s).digest("hex");
@@ -123,6 +123,17 @@ export class GraphStore{
     const graph=Graph.parse(raw);
     if(graph.snapshot.id!==selected||graph.snapshot.status!=="complete")throw new Error("Invalid persisted snapshot");
     return graph;
+  }
+  readPreferences():WorkspacePreferences{
+    const row=this.db.prepare("SELECT value FROM metadata WHERE key='preferences:v1'").get();
+    if(!row)return {...defaultPreferences};
+    if(typeof row.value!=="string"||Buffer.byteLength(row.value)>1024)throw new Error("Invalid workspace preferences");
+    return WorkspacePreferences.parse(JSON.parse(row.value));
+  }
+  savePreferences(input:WorkspacePreferences):WorkspacePreferences{
+    const prefs=WorkspacePreferences.parse(input);
+    this.db.prepare("INSERT INTO metadata VALUES ('preferences:v1',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(prefs));
+    return prefs;
   }
   listViews():StoredView[]{
     if(Number(this.db.prepare("PRAGMA user_version").get()?.user_version)!==2)return [];

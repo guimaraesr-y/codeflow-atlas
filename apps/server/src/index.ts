@@ -3,7 +3,7 @@ import {randomBytes,timingSafeEqual} from "node:crypto";
 import {readFileSync,readdirSync,lstatSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {join} from "node:path";
-import {Graph,EdgeKind,Resolution,PortableView,type StoredView,type Source} from "@codeflow/contracts";
+import {Graph,EdgeKind,Resolution,PortableView,WorkspacePreferences,type StoredView,type Source} from "@codeflow/contracts";
 import {GraphQuery,QueryError} from "@codeflow/query";
 import {z} from "zod";
 
@@ -63,7 +63,7 @@ function describeDiagnostic(d:Graph["diagnostics"][number],sources:Map<string,So
   return {...d,message:d.message.slice(0,1000),...(relativePath?{relativePath}:{})};
 }
 type Job={failure?:{coverage:Graph["snapshot"]["coverage"];total:number;items:DiagnosticItem[]};id:string;status:JobStatus;startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
-export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:()=>Promise<Graph>;publishReindex?:(graph:Graph)=>Graph;views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
+export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:()=>Promise<Graph>;publishReindex?:(graph:Graph)=>Graph;preferences?:{read:()=>WorkspacePreferences;save:(prefs:WorkspacePreferences)=>WorkspacePreferences};views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
   let {graph,query,symbols,sources,fileSymbols,files}=graphState(graphInput);
   let job:Job|null=null,closing=false;
   const active=()=>job?.status==="running"||job?.status==="cancelling";
@@ -112,7 +112,15 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     consumed=true;
     return reply.header("Set-Cookie","atlas_session="+session+"; HttpOnly; SameSite=Strict; Path=/").send({ok:true});
   });
-  app.get("/v1/workspaces/current",async()=>({name:options.workspaceName,snapshot:graph.snapshot,capabilities:{reindex:!!options.reindex,savedViews:!!options.views},counts:{symbols:graph.symbols.length,edges:graph.edges.length,entries:graph.symbols.filter(s=>s.kind==="entry").length}}));
+  app.get("/v1/workspaces/current",async()=>({name:options.workspaceName,snapshot:graph.snapshot,capabilities:{reindex:!!options.reindex,savedViews:!!options.views,preferences:!!options.preferences},counts:{symbols:graph.symbols.length,edges:graph.edges.length,entries:graph.symbols.filter(s=>s.kind==="entry").length}}));
+  app.get("/v1/preferences",async()=>{
+    if(!options.preferences)throw new ApiError(503,"PREFERENCES_UNAVAILABLE","Preferences require --cache");
+    return options.preferences.read();
+  });
+  app.post("/v1/preferences",async req=>{
+    if(!options.preferences)throw new ApiError(503,"PREFERENCES_UNAVAILABLE","Preferences require --cache");
+    return options.preferences.save(exact(WorkspacePreferences,req.body));
+  });
   app.get("/v1/jobs/current",async()=>({job:job?{...job}:null}));
   app.post("/v1/jobs/reindex",async(req,reply)=>{
     const body=exact(z.strictObject({snapshotId:id}),req.body);snapshot(body.snapshotId);

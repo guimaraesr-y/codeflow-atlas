@@ -23,3 +23,5 @@ Smoke real inclui worker, fonte/evidência, busca e viewport. Não entrega CFG v
 7j: SQLite schema 2 guarda até 100 recortes por workspace com migração transacional v1. Leitura histórica v1 sem escrita. Recortes sobrevivem à retenção de snapshots e devem ser revalidados; sem fonte integral ou tokens. Diretório privado fora do workspace, sem criptografia. API/UI no próximo recorte.
 
 7k: com open PATH --cache DIR (diretório existente, privado, fora da raiz), biblioteca SQLite de recortes. Lista, salva, abre com validação do snapshot e exclui explicitamente. Recortes antigos ficam stale e não reancoram silenciosamente. Sem cache, arquivos portáveis continuam disponíveis. Preferências não persistidas neste recorte.
+
+8b: preferências de tema e profundidade padrão por workspace no SQLite (chave versionada metadata preferences:v1, schema validado, sem migração adicional). Com --cache, API local autenticada, persistência explícita de alterações e restauração no boot; falha não confirma alteração. Sem cache, sessão apenas. Profundidade padrão aplicada na abertura de uma nova sessão; consultas existentes não são alteradas.

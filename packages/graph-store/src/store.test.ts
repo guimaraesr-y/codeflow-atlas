@@ -177,3 +177,16 @@ test("durable full reindex publishes snapshot without replacing language partiti
     assert.throws(()=>store.publish(partial),/complete/);assert.deepEqual(store.latest(),next);
   }finally{store.close();}
 });
+
+test("workspace preferences persist independently and reject invalid values",t=>{
+  const {workspace,cache}=setup(t);
+  let store=new GraphStore(workspace,cache);
+  assert.deepEqual(store.readPreferences(),{theme:"dark",defaultDepth:2});
+  store.savePreferences({theme:"light",defaultDepth:4});store.close();
+  store=new GraphStore(workspace,cache);
+  try{
+    assert.deepEqual(store.readPreferences(),{theme:"light",defaultDepth:4});
+    assert.throws(()=>store.savePreferences({theme:"light",defaultDepth:99}));
+    assert.deepEqual(store.readPreferences(),{theme:"light",defaultDepth:4});
+  }finally{store.close();}
+});

@@ -28,7 +28,7 @@ async function run(args: string[]): Promise<number> {
         const {persistentViews}=await import("./view-store.js");
         const persistence=args[3]?persistentViews(root,args[3]):undefined;
         const server=await startServer(graph,{workspaceName:basename(root),readSource:source=>readIndexedSource(root,source),reindex:()=>reindexWorkspace(root),
-          ...(persistence?{views:persistence,publishReindex:persistence.publish}:{})});
+          ...(persistence?{views:persistence,publishReindex:persistence.publish,preferences:{read:persistence.readPreferences,save:persistence.savePreferences}}:{})});
       console.log("Local session URL (single-use; keep private): "+server.launchUrl);
       console.log("Press Ctrl+C to close.");
       const close=()=>{void server.close().catch(()=>{process.exitCode=3;});};
