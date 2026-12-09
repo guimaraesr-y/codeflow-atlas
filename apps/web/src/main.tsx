@@ -7,7 +7,9 @@ import "@xyflow/react/dist/style.css";
 import "./style.css";
 import type {Point,LayoutRequest,LayoutResponse} from "./layout.worker";
 
-type Workspace={name:string;snapshot:Graph["snapshot"];counts:{symbols:number;edges:number;entries:number}};
+type Workspace={name:string;snapshot:Graph["snapshot"];capabilities?:{reindex:boolean};counts:{symbols:number;edges:number;entries:number}};
+type IndexJob={id:string;status:"running"|"cancelling"|"cancelled"|"completed"|"failed";startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
+type JobResponse={job:IndexJob|null};
 type Hit={symbol:SymbolNode;source:Graph["sources"][number];handlerCount?:number;unresolvedHandlers?:number};
 type Results={items:Hit[];total:number;cursor:string|null};
 type Flow=ReturnType<GraphQuery["neighbors"]>;
@@ -132,6 +134,8 @@ function FileNavigator({snapshotId,root,onOpen,onView}:{snapshotId:string;root:s
 }
 function App(){
   const [workspace,setWorkspace]=useState<Workspace|null>(null),[error,setError]=useState(""),[listError,setListError]=useState(""),[flowError,setFlowError]=useState("");
+  const [job,setJob]=useState<IndexJob|null>(null),[jobError,setJobError]=useState(""),[jobPending,setJobPending]=useState(false);
+  const jobEpoch=useRef(0),jobAction=useRef(false);
   const [theme,setTheme]=useState<"dark"|"light">("dark");
   const [query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[tab,setTab]=useState<"entries"|"search"|"files">("entries");
   const [results,setResults]=useState<Results|null>(null),[root,setRoot]=useState<string|null>(null),[selected,setSelected]=useState<string|null>(null);
@@ -179,6 +183,47 @@ function App(){
     void boot();return ()=>controller.abort();
   },[]);
   useEffect(()=>{document.documentElement.dataset.theme=theme;},[theme]);
+  const snapshotId=workspace?.snapshot.id,canReindex=workspace?.capabilities?.reindex===true;
+  useEffect(()=>{
+    if(!snapshotId||!canReindex)return;
+    const controller=new AbortController();
+    let timer:ReturnType<typeof setTimeout>;
+    async function poll(){
+      const epoch=jobEpoch.current;
+      let delay=1500;
+      try{
+        if(jobAction.current)return;
+        const data=await api<JobResponse>("/v1/jobs/current",controller.signal);
+        if(controller.signal.aborted||jobAction.current||epoch!==jobEpoch.current)return;
+        setJob(data.job);
+        if(data.job?.status==="running"||data.job?.status==="cancelling")delay=500;
+        if(data.job?.status==="completed"&&data.job.resultSnapshotId!==snapshotId){
+          const next=await api<Workspace>("/v1/workspaces/current",controller.signal);
+          if(controller.signal.aborted||jobAction.current||epoch!==jobEpoch.current)return;
+          if(next.snapshot.id!==snapshotId){
+            // No IDs, paths, cursors, or graph fragments cross snapshot generations.
+            setFlow(null);setRoot(null);setSelected(null);setSelectedEdge(null);setSourceRequest(null);
+            setCfgOwner(null);setCfgStatus("");setPathStart(null);setPathPair(null);setPathStatus("");setFileGraphActive(false);
+            setResults(null);setQuery("");setSubmitted("");setListError("");setFlowError("");setBusy(false);setListBusy(false);
+            setArrangement(null);setTab(next.counts.entries?"entries":"files");setWorkspace(next);
+          }
+        }
+      }catch(e){if(!isAbort(e)&&epoch===jobEpoch.current)setJobError(fail(e));}
+      finally{if(!controller.signal.aborted)timer=setTimeout(()=>void poll(),delay);}
+    }
+    void poll();
+    return ()=>{controller.abort();clearTimeout(timer);};
+  },[snapshotId,canReindex]);
+  async function jobRequest(cancel:boolean){
+    if(!workspace||!canReindex||jobAction.current||cancel&&!job)return;
+    jobAction.current=true;jobEpoch.current++;setJobPending(true);setJobError("");
+    try{
+      const data=await api<JobResponse>(cancel?"/v1/jobs/"+encodeURIComponent(job!.id)+"/cancel":"/v1/jobs/reindex",undefined,cancel?{}:{snapshotId:workspace.snapshot.id});
+      setJob(data.job);
+    }catch(e){setJobError(fail(e));}
+    finally{jobAction.current=false;jobEpoch.current++;setJobPending(false);}
+  }
+  const jobActive=job?.status==="running"||job?.status==="cancelling";
   useEffect(()=>{
     if(!workspace||tab==="files")return;
     const controller=new AbortController();
@@ -259,14 +304,20 @@ function App(){
   return <div className="shell">
     <header className="topbar"><div className="brand"><span className="logo">A</span><span><strong>CodeFlow Atlas</strong><small>LOCAL WORKSPACE</small></span></div>
       <div className="workspace-title"><span>{workspace.name}</span><small>Snapshot {workspace.snapshot.id.slice(-8)}</small></div>
-      <div className="top-right"><span className={"status "+workspace.snapshot.status}><i/>{workspace.snapshot.status}</span><button onClick={()=>setTheme(theme==="dark"?"light":"dark")} aria-label="Toggle color theme">{theme==="dark"?"Light mode":"Dark mode"}</button></div>
+      <div className="top-right">{canReindex&&<button disabled={jobPending||jobActive} onClick={()=>void jobRequest(false)}>Reindex</button>}<span className={"status "+workspace.snapshot.status}><i/>{workspace.snapshot.status}</span><button onClick={()=>setTheme(theme==="dark"?"light":"dark")} aria-label="Toggle color theme">{theme==="dark"?"Light mode":"Dark mode"}</button></div>
     </header>
+    {canReindex&&(job||jobError)&&<div className="job-banner">
+      <div role="status" aria-live="polite"><strong>{job?.status==="running"?"Indexing workspace":job?.status==="cancelling"?"Cancelling indexing":job?.status==="cancelled"?"Indexing cancelled":job?.status==="failed"?"Indexing failed":job?.status==="completed"?"Indexing completed":"Indexing status"}</strong>
+      <span>{job?.status==="running"?"Previous snapshot remains available.":job?.status==="cancelling"?"Result will be discarded when the worker finishes.":job?.status==="cancelled"?"Previous snapshot retained.":job?.status==="failed"?job.error:job?.status==="completed"?(job.resultSnapshotId===snapshotId?"Current snapshot is up to date.":"Loading new snapshot…"):""}</span></div>
+      {job?.status==="running"&&<button disabled={jobPending} onClick={()=>void jobRequest(true)}>Cancel indexing</button>}
+      {jobError&&<p role="alert" className="notice">{jobError}</p>}
+    </div>}
     <div className="columns">
       <aside className="sidebar" aria-label="Workspace navigator">
         <div className="section-label">EXPLORE</div><button className="file-graph-button" onClick={openFileGraph} disabled={fileGraphActive}>File graph</button>
         <form className="search" onSubmit={submit}><label htmlFor="search">Search symbols</label><div><input id="search" placeholder="Route, function, file…" value={query} onChange={e=>setQuery(e.target.value)} maxLength={256}/><button type="submit">Go</button></div></form>
         <div className="tabs"><button className={tab==="files"?"active":""} onClick={()=>setTab("files")}>Files</button><button className={tab==="entries"?"active":""} onClick={()=>setTab("entries")}>Entries</button><button className={tab==="search"?"active":""} disabled={!submitted} onClick={()=>setTab("search")}>Search</button></div>
-        {tab==="files"?<FileNavigator snapshotId={workspace.snapshot.id} root={root} onOpen={open} onView={viewFile}/>:<>
+        {tab==="files"?<FileNavigator key={workspace.snapshot.id} snapshotId={workspace.snapshot.id} root={root} onOpen={open} onView={viewFile}/>:<>
         <div className="result-count">{listBusy?"Loading…":(results?.total??0)+" results"} {results?.cursor?" · first 50":""}</div>
         {listError&&<p role="alert" className="notice">{listError}</p>}
         <div className="result-list">{results?.items.map(item=><button key={item.symbol.id} className={"result "+(root===item.symbol.id?"active":"")} onClick={()=>open(item.symbol.id)}><span className="kind">{String(item.symbol.attributes.framework??item.symbol.kind)}</span><strong>{item.symbol.name}</strong><small>{item.source.relativePath}:{item.symbol.span.start.line}</small></button>)}

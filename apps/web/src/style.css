@@ -14,3 +14,5 @@ button.relation{width:100%;text-align:left;background:var(--panel)}button.relati
 .path-bar{display:flex;align-items:center;gap:10px;padding:9px 16px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}.path-bar>div{display:flex;flex-direction:column;gap:3px;min-width:0;max-width:40%}.path-bar strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.path-bar p{flex:1;font-size:11px}.path-bar button{margin-left:auto;font-size:11px}.path-actions{display:flex;flex-direction:column;gap:7px}
 
 .file-graph-button{width:100%;text-align:left;color:var(--accent);font-weight:650;margin-top:6px}
+
+.job-banner{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:9px 18px;background:var(--panel);border-bottom:1px solid var(--line);flex-shrink:0}.job-banner>div{display:flex;flex-direction:column;gap:3px;min-width:0}.job-banner strong{font-size:12px;color:var(--accent)}.job-banner span{font-size:11px;color:var(--muted)}.job-banner button{font-size:11px}.job-banner p{font-size:11px}.top-right{flex-wrap:wrap;justify-content:flex-end}
