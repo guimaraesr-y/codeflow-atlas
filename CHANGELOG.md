@@ -19,4 +19,5 @@
 - File navigator with paginated indexed file and symbol catalogs; workspaces without framework entries open in Files by default.
 - Visual CFG, directed path explorer and aggregated cross-file graph with original evidence and bounded display.
 - Asynchronous local reindex jobs with a single active job, atomic complete snapshot publication and cancellation that discards results.
+- Browser reindex job controls and graph traversal filters by confidence, language, relative path and test/boundary inclusion.
 - Event contracts, fine-grained dependency invalidation and direct SQL queries remain future work.

@@ -137,6 +137,18 @@ try{
   await page.getByLabel("Mode",{exact:true}).selectOption("calls");
   await page.getByText("Linked files · 2 nodes · 1 edges",{exact:true}).waitFor();
   await page.locator("button.relation").filter({hasText:"calls"}).waitFor();
+  await page.getByRole("button",{name:"Graph filters",exact:true}).click();
+  await page.getByRole("checkbox",{name:"resolved",exact:true}).uncheck();
+  await page.getByRole("button",{name:"Apply filters",exact:true}).click();
+  await page.getByRole("heading",{name:"No linked files in this mode",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Reset filters",exact:true}).click();
+  await page.getByText("Linked files · 2 nodes · 1 edges",{exact:true}).waitFor();
+  await page.getByLabel("Path prefix",{exact:true}).fill("python");
+  await page.getByRole("button",{name:"Apply filters",exact:true}).click();
+  await page.getByRole("heading",{name:"No linked files in this mode",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Clear filters",exact:true}).click();
+  await page.getByText("Linked files · 2 nodes · 1 edges",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Graph filters",exact:true}).click();
   await page.getByLabel("Mode",{exact:true}).selectOption("integrations");
   await page.getByRole("heading",{name:"No linked files in this mode",exact:true}).waitFor();
   await page.getByRole("button",{name:"Back to flow",exact:true}).click();
@@ -185,7 +197,7 @@ try{
   await page.getByRole("button",{name:"Files",exact:true}).click();
   await page.getByText("3 indexed files",{exact:true}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-  console.log(JSON.stringify({mixedFixture:true,fileGraph:true,fileGraphEvidence:true,fileGraphEmpty:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
+  console.log(JSON.stringify({mixedFixture:true,graphFilters:true,fileGraph:true,fileGraphEvidence:true,fileGraphEmpty:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
   if(process.env.ATLAS_SMOKE_SCREENSHOTS){
     await page.locator(".file-toggle").filter({hasText:"src/orders.ts"}).click();
     await page.locator(".file-symbol").filter({hasText:"createOrder"}).click();

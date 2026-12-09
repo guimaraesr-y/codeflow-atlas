@@ -10,6 +10,34 @@ import type {Point,LayoutRequest,LayoutResponse} from "./layout.worker";
 type Workspace={name:string;snapshot:Graph["snapshot"];capabilities?:{reindex:boolean};counts:{symbols:number;edges:number;entries:number}};
 type IndexJob={id:string;status:"running"|"cancelling"|"cancelled"|"completed"|"failed";startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
 type JobResponse={job:IndexJob|null};
+type GraphFilter={resolutions?:Graph["edges"][number]["resolution"][];languages?:Graph["sources"][number]["language"][];pathPrefix?:string;includeTests?:boolean;includeBoundaries?:boolean};
+const emptyFilter:GraphFilter={};
+const confidenceOptions=["resolved","inferred","ambiguous","unresolved","external"] as const;
+const languageOptions=["javascript","typescript","python"] as const;
+function GraphFilters({value,onApply}:{value:GraphFilter;onApply:(filter:GraphFilter)=>void}){
+  const [draft,setDraft]=useState<GraphFilter>(value);
+  const [prefix,setPrefix]=useState(value.pathPrefix??"");
+  const [error,setError]=useState("");
+  function apply(e:FormEvent){
+    e.preventDefault();const path=prefix.trim();
+    if(path&&(path.length>4096||path.includes("\\")||path.includes(":")||path.split("/").some(s=>!s||s==="."||s===".."))){setError("Use a relative path such as src/services, without traversal.");return;}
+    const next={...draft};delete next.pathPrefix;if(path)next.pathPrefix=path;
+    setError("");onApply(next);
+  }
+  function toggle<K extends "resolutions"|"languages">(key:K,item:NonNullable<GraphFilter[K]>[number],all:readonly NonNullable<GraphFilter[K]>[number][]){
+    const values=new Set<string>(draft[key]??all);if(values.has(item))values.delete(item);else values.add(item);
+    setDraft(current=>{const next={...current};if(values.size===all.length)delete next[key];else Object.assign(next,{[key]:[...values]});return next;});
+  }
+  return <form className="graph-filter-form" onSubmit={apply}>
+    <fieldset><legend>Confidence</legend>{confidenceOptions.map(item=><label key={item}><input type="checkbox" checked={(draft.resolutions??confidenceOptions).includes(item)} onChange={()=>toggle("resolutions",item,confidenceOptions)}/>{item}</label>)}</fieldset>
+    <fieldset><legend>Language</legend>{languageOptions.map(item=><label key={item}><input type="checkbox" checked={(draft.languages??languageOptions).includes(item)} onChange={()=>toggle("languages",item,languageOptions)}/>{item}</label>)}</fieldset>
+    <label className="prefix-filter">Path prefix<input value={prefix} onChange={e=>setPrefix(e.target.value)} placeholder="src/services" maxLength={4096}/></label>
+    <fieldset><legend>Scope</legend><label><input type="checkbox" checked={draft.includeTests!==false} onChange={e=>setDraft({...draft,includeTests:e.target.checked})}/>Include tests</label><label><input type="checkbox" checked={draft.includeBoundaries!==false} onChange={e=>setDraft({...draft,includeBoundaries:e.target.checked})}/>Include boundaries</label></fieldset>
+    <div className="filter-actions"><button type="submit">Apply filters</button><button type="button" onClick={()=>{setDraft(emptyFilter);setPrefix("");setError("");onApply(emptyFilter);}}>Reset filters</button></div>
+    {error&&<p className="notice" role="alert">{error}</p>}
+    <p className="muted">Filters apply to traversal, not just display. A filtered path may differ from the unfiltered graph.</p>
+  </form>;
+}
 type Hit={symbol:SymbolNode;source:Graph["sources"][number];handlerCount?:number;unresolvedHandlers?:number};
 type Results={items:Hit[];total:number;cursor:string|null};
 type Flow=ReturnType<GraphQuery["neighbors"]>;
@@ -141,6 +169,7 @@ function App(){
   const [results,setResults]=useState<Results|null>(null),[root,setRoot]=useState<string|null>(null),[selected,setSelected]=useState<string|null>(null);
   const [mode,setMode]=useState<QueryMode>("calls"),[direction,setDirection]=useState<Direction>("out"),[depth,setDepth]=useState(2);
   const [flow,setFlow]=useState<DisplayGraph|null>(null),[busy,setBusy]=useState(false),[listBusy,setListBusy]=useState(false);
+  const [graphFilter,setGraphFilter]=useState<GraphFilter>(emptyFilter),[filterOpen,setFilterOpen]=useState(false);
   const [fileGraphActive,setFileGraphActive]=useState(false),[fileMode,setFileMode]=useState<QueryMode>("dependencies");
   const [pathStart,setPathStart]=useState<PathEndpoint|null>(null),[pathPair,setPathPair]=useState<PathPair|null>(null);
   const [pathStatus,setPathStatus]=useState<PathResult["status"]|"">(""),[pathDepth,setPathDepth]=useState(20);
@@ -205,7 +234,7 @@ function App(){
             setFlow(null);setRoot(null);setSelected(null);setSelectedEdge(null);setSourceRequest(null);
             setCfgOwner(null);setCfgStatus("");setPathStart(null);setPathPair(null);setPathStatus("");setFileGraphActive(false);
             setResults(null);setQuery("");setSubmitted("");setListError("");setFlowError("");setBusy(false);setListBusy(false);
-            setArrangement(null);setTab(next.counts.entries?"entries":"files");setWorkspace(next);
+            setArrangement(null);setGraphFilter(emptyFilter);setFilterOpen(false);setTab(next.counts.entries?"entries":"files");setWorkspace(next);
           }
         }
       }catch(e){if(!isAbort(e)&&epoch===jobEpoch.current)setJobError(fail(e));}
@@ -240,18 +269,18 @@ function App(){
   useEffect(()=>{
     if(!workspace||(!root&&!fileGraphActive)){setBusy(false);return;}
     const controller=new AbortController();setBusy(true);setFlowError("");
-    const request=fileGraphActive?api<FileGraph>("/v1/graph/query",controller.signal,{operation:"files",snapshotId:workspace.snapshot.id,mode:fileMode}).then(fileDisplay):pathPair?api<PathResult>("/v1/graph/query",controller.signal,{operation:"path",snapshotId:workspace.snapshot.id,from:pathPair.from.id,to:pathPair.to.id,mode,maxDepth:pathDepth}).then(data=>{
+    const request=fileGraphActive?api<FileGraph>("/v1/graph/query",controller.signal,{operation:"files",snapshotId:workspace.snapshot.id,mode:fileMode,filter:graphFilter}).then(fileDisplay):pathPair?api<PathResult>("/v1/graph/query",controller.signal,{operation:"path",snapshotId:workspace.snapshot.id,from:pathPair.from.id,to:pathPair.to.id,mode,maxDepth:pathDepth,filter:graphFilter}).then(data=>{
       if(!controller.signal.aborted)setPathStatus(data.status);
       return pathDisplay(data);
     }):cfgOwner?api<CFG>("/v1/symbols/"+encodeURIComponent(cfgOwner.symbol.id)+"/cfg?"+new URLSearchParams({snapshotId:workspace.snapshot.id}),controller.signal).then(data=>{
       if(!controller.signal.aborted)setCfgStatus(String(data.status));
       return cfgDisplay(data,cfgOwner.source);
-    }):api<Flow>("/v1/graph/query",controller.signal,{operation:"neighbors",snapshotId:workspace.snapshot.id,roots:[root],mode,direction,depth});
+    }):api<Flow>("/v1/graph/query",controller.signal,{operation:"neighbors",snapshotId:workspace.snapshot.id,roots:[root],mode,direction,depth,filter:graphFilter});
     void request.then(data=>{
       if(!controller.signal.aborted){setFlow(data);setSelected(fileGraphActive?data.nodes[0]?.id??null:cfgOwner||pathPair?data.roots[0]??null:root);setSelectedEdge(null);setSourceRequest(null);}
     }).catch(e=>{if(!isAbort(e))setFlowError(fail(e));}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});
     return ()=>controller.abort();
-  },[workspace,root,mode,direction,depth,cfgOwner,pathPair,pathDepth,fileGraphActive,fileMode]);
+  },[workspace,root,mode,direction,depth,cfgOwner,pathPair,pathDepth,fileGraphActive,fileMode,graphFilter]);
   const positions=arrangement?.flow===flow?arrangement?.positions:undefined;
   const display=useMemo(()=>flow?layout(flow,selected,positions):null,[flow,selected,positions]);
   const canvasRef=useRef<HTMLDivElement>(null);
@@ -286,6 +315,8 @@ function App(){
     const endpoint=pathEndpoint();if(!endpoint||!pathStart)return;
     setFlow(null);resetSpecial();setPathPair({from:pathStart,to:endpoint});setSelected(null);setSelectedEdge(null);setSourceRequest(null);
   };
+  const applyGraphFilter=(next:GraphFilter)=>{setFlow(null);setSelected(null);setSelectedEdge(null);setSourceRequest(null);setPathStatus("");setGraphFilter({...next});};
+  const activeFilter=graphFilter.resolutions!==undefined||graphFilter.languages!==undefined||!!graphFilter.pathPrefix||graphFilter.includeTests===false||graphFilter.includeBoundaries===false;
   const openFileGraph=()=>{setFlow(null);resetSpecial();setFileGraphActive(true);setSelected(null);setSelectedEdge(null);setSourceRequest(null);};
   const closePath=()=>{setFlow(null);resetSpecial();setSelected(null);setSelectedEdge(null);setSourceRequest(null);};
   const openCfg=()=>{
@@ -328,6 +359,8 @@ function App(){
           <label>Mode<select aria-label="Mode" value={mode} onChange={e=>setMode(e.target.value as QueryMode)}><option value="calls">Calls</option><option value="dependencies">Dependencies</option><option value="integrations">Integrations</option></select></label>
           <label>Direction<select value={direction} onChange={e=>setDirection(e.target.value as Direction)}><option value="out">Outgoing</option><option value="in">Incoming</option><option value="both">Both</option></select></label>
           <label>Depth<select value={depth} onChange={e=>setDepth(Number(e.target.value))}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>}</div>
+        {!cfgOwner&&<div className="filter-strip"><button aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}>Graph filters{activeFilter?" · active":""}</button>{activeFilter&&<button onClick={()=>applyGraphFilter(emptyFilter)}>Clear filters</button>}</div>}
+        {!cfgOwner&&filterOpen&&<GraphFilters key={JSON.stringify(graphFilter)} value={graphFilter} onApply={applyGraphFilter}/>}
         {(pathStart||pathPair)&&<div className="path-bar"><div><span className="kind">PATH START</span><strong title={(pathPair?.from??pathStart)?.path}>{(pathPair?.from??pathStart)?.label}</strong></div>{pathPair?<><span aria-hidden="true">→</span><div><span className="kind">DESTINATION</span><strong title={pathPair.to.path}>{pathPair.to.label}</strong></div></>:<p className="muted">Select a destination symbol, then choose Find path.</p>}<button onClick={()=>{setPathStart(null);if(pathPair)closePath();}}>Clear path</button></div>}
         <div className="canvas" ref={canvasRef} aria-busy={busy}>
           {busy&&<span className="canvas-notice">Updating graph…</span>}{flowError&&<span className="canvas-notice error" role="alert">{flowError}</span>}
