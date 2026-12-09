@@ -120,6 +120,21 @@ try{
   await page.locator(".react-flow__node.cfg-return").waitFor();
   await page.getByRole("button",{name:"Back to flow",exact:true}).click();
   await page.locator(".toolbar h1").getByText("send_receipt",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Set path start",exact:true}).click();
+  await page.locator(".file-symbol").filter({hasText:"format_receipt"}).click();
+  await page.locator(".toolbar h1").getByText("format_receipt",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Find path to this symbol",exact:true}).click();
+  await page.getByText("Path found · 2 nodes · 1 edges",{exact:true}).waitFor();
+  await page.getByText("ELK layout",{exact:false}).waitFor({timeout:15000});
+  await page.getByRole("button",{name:"Back to flow",exact:true}).click();
+  await page.locator(".toolbar h1").getByText("format_receipt",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Set path start",exact:true}).click();
+  await page.locator(".file-symbol").filter({hasText:"send_receipt"}).click();
+  await page.locator(".toolbar h1").getByText("send_receipt",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Find path to this symbol",exact:true}).click();
+  await page.getByRole("heading",{name:"No path within depth",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Clear path",exact:true}).click();
+  await page.locator(".toolbar h1").getByText("send_receipt",{exact:true}).waitFor();
   await page.getByRole("button",{name:"View file source",exact:true}).click();
   await page.getByLabel("Source code").waitFor();
   assert.match(await page.getByLabel("Source code").innerText(),/send_receipt/);
@@ -128,7 +143,7 @@ try{
   await page.getByRole("button",{name:"Files",exact:true}).click();
   await page.getByText("3 indexed files",{exact:true}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-  console.log(JSON.stringify({mixedFixture:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
+  console.log(JSON.stringify({mixedFixture:true,pathFound:true,pathNotFound:true,cfgTypescript:true,cfgPython:true,files:expected,entryCount:0,fileSymbols:true,typescriptFlow:true,pythonFlow:true,fileSource:true,errors,externalRequests:external.length}));
   if(process.env.ATLAS_SMOKE_SCREENSHOTS){
     await page.locator(".file-toggle").filter({hasText:"src/orders.ts"}).click();
     await page.locator(".file-symbol").filter({hasText:"createOrder"}).click();

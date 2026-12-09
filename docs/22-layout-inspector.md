@@ -7,3 +7,5 @@ Inspector seleciona nó ou relação, mostra estado, regra, versão do adapter, 
 Smoke real inclui worker, fonte/evidência, busca e viewport. Não entrega CFG visual, path A-B, agrupamento, histórico, reindexação/jobs, views, exportações ou auditoria WCAG completa. Ainda são pendências.
 
 7a: CFG visual por símbolo com status do analisador, branches/loops/returns/throws, rótulos true/false/exception/next, inspector e fonte existentes. Exibe até 200 blocos e 500 relações, com aviso de truncamento; blocos inalcançáveis também aparecem dentro do orçamento. Voltar restaura consulta anterior. Não é trace de execução.
+
+7b: escolha Set path start em um símbolo, navegue até outro símbolo e Find path to this symbol. Consulta dirigida A→B (menor número de relações dentro dos limites), modos calls/dependencies/integrations e profundidade configurável. Path found, ausência dentro da profundidade e truncamento distintos. Back to flow retorna ao fluxo; Clear path remove a seleção. Mantém evidências e nível de confiança; não é caminho executado em runtime.
