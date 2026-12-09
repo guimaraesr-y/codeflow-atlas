@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: ciclo 6a em validação; ciclos 1, 2a, 2b, 3a, 3b, 4a, 4b, 5a, 5b, 5c e 5d mergeados (PR #11, 87b8876).
+- Implementação: ciclo 6a mergeado (PR #12, 159fa1e); 6b (PR #13) e 6c (layout/inspector) seguem gates de CI. Jobs, CFG visual, path, histórico, views e exportações ainda pendentes. Ciclos 1–5d mergeados.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.

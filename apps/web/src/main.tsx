@@ -5,6 +5,7 @@ import type {Graph,SymbolNode} from "@codeflow/contracts";
 import type {GraphQuery,QueryMode,Direction} from "@codeflow/query";
 import "@xyflow/react/dist/style.css";
 import "./style.css";
+import type {Point,LayoutRequest,LayoutResponse} from "./layout.worker";
 
 type Workspace={name:string;snapshot:Graph["snapshot"];counts:{symbols:number;edges:number;entries:number}};
 type Hit={symbol:SymbolNode;source:Graph["sources"][number];handlerCount?:number;unresolvedHandlers?:number};
@@ -18,17 +19,34 @@ async function api<T>(path:string,signal?:AbortSignal,body?:unknown):Promise<T>{
 const fail=(e:unknown)=>e instanceof Error?e.message:"Unexpected error";
 const isAbort=(e:unknown)=>e instanceof Error&&e.name==="AbortError";
 function name(n:Flow["nodes"][number]){return "name" in n.node?n.node.name:"label" in n.node?n.node.label:"relativePath" in n.node?n.node.relativePath:n.id;}
-function layout(flow:Flow,selected:string|null){
+function layout(flow:Flow,selected:string|null,positions?:Record<string,Point>){
   const rows=new Map<number,number>();
   const nodes:Node[]=flow.nodes.map(n=>{
     const column=n.distance,row=rows.get(column)??0;rows.set(column,row+1);
     const kind="kind" in n.node?n.node.kind:"file";
-    return {id:n.id,position:{x:column*285,y:row*105},className:"atlas-node "+(flow.roots.includes(n.id)?"root-node":"")+(selected===n.id?" selected-node":""),
+    return {id:n.id,position:positions?.[n.id]??{x:column*350,y:row*125},className:"atlas-node "+(flow.roots.includes(n.id)?"root-node":"")+(selected===n.id?" selected-node":""),
       data:{label:<div className="node-content"><span className="node-kind">{kind}</span><strong>{name(n)}</strong><small>{n.source?.relativePath??"Boundary"}{"span" in n.node&&n.node.span?":"+n.node.span.start.line:""}</small></div>},sourcePosition:Position.Right,targetPosition:Position.Left,draggable:false};
   });
-  const edges:Edge[]=flow.edges.map(e=>({id:e.id,source:e.fromId,target:e.toId,label:e.kind+" · "+e.resolution,
+  const edges:Edge[]=flow.edges.map(e=>({id:e.id,source:e.fromId,target:e.toId,label:e.kind,
     markerEnd:{type:MarkerType.ArrowClosed},style:{stroke:e.resolution==="resolved"?"#8999b3":"#c09b55",strokeWidth:1.5,...(e.resolution==="resolved"?{}:{strokeDasharray:"5 5"})}}));
   return {nodes,edges};
+}
+type SourceRequest={fileId:string;span:SymbolNode["span"];hash:string};
+function SourcePreview({request,snapshotId}:{request:SourceRequest;snapshotId:string}){
+  const [result,setResult]=useState<{source:Graph["sources"][number];text:string}|null>(null),[error,setError]=useState("");
+  useEffect(()=>{
+    const controller=new AbortController();setResult(null);setError("");
+    void api<{source:Graph["sources"][number];text:string}>("/v1/source/"+encodeURIComponent(request.fileId)+"?"+new URLSearchParams({snapshotId}),controller.signal)
+      .then(data=>{if(controller.signal.aborted)return;if(data.source.contentHash!==request.hash)throw new Error("Stale evidence hash");setResult(data);})
+      .catch(e=>{if(!isAbort(e))setError(fail(e));});
+    return ()=>controller.abort();
+  },[request,snapshotId]);
+  if(error)return <p role="alert" className="notice">{error}</p>;
+  if(!result)return <p role="status" className="muted">Reading verified source…</p>;
+  const lines=result.text.split(/\r\n|\r|\n/),start=Math.max(0,request.span.start.line-7),end=Math.min(lines.length,start+32);
+  return <section className="source-preview"><div className="section-label">VERIFIED SOURCE</div><p className="path-text">{result.source.relativePath}:{request.span.start.line}</p>
+    <div className="code-window" tabIndex={0} aria-label="Source code">{lines.slice(start,end).map((line,i)=><div key={i+start} className={i+start+1>=request.span.start.line&&i+start+1<=request.span.end.line?"code-line highlighted":"code-line"}><span>{i+start+1}</span><code>{line.slice(0,1200)}{line.length>1200?" …":""}</code></div>)}</div>
+    <small>Lines {start+1}–{end} of {lines.length} · hash verified</small></section>;
 }
 function App(){
   const [workspace,setWorkspace]=useState<Workspace|null>(null),[error,setError]=useState(""),[listError,setListError]=useState(""),[flowError,setFlowError]=useState("");
@@ -37,6 +55,30 @@ function App(){
   const [results,setResults]=useState<Results|null>(null),[root,setRoot]=useState<string|null>(null),[selected,setSelected]=useState<string|null>(null);
   const [mode,setMode]=useState<QueryMode>("calls"),[direction,setDirection]=useState<Direction>("out"),[depth,setDepth]=useState(2);
   const [flow,setFlow]=useState<Flow|null>(null),[busy,setBusy]=useState(false),[listBusy,setListBusy]=useState(false);
+  const [selectedEdge,setSelectedEdge]=useState<string|null>(null),[sourceRequest,setSourceRequest]=useState<SourceRequest|null>(null);
+  const [arrangement,setArrangement]=useState<{flow:Flow;positions:Record<string,Point>}|null>(null),[layoutStatus,setLayoutStatus]=useState("Grid layout");
+  useEffect(()=>{
+    if(!flow)return;
+    setLayoutStatus("Arranging…");
+    if(flow.nodes.length>200||flow.edges.length>500){setLayoutStatus("Grid fallback");return;}
+    let active=true,worker:Worker|undefined;
+    const finish=()=>{worker?.terminate();};
+    const timer=setTimeout(()=>{if(active){active=false;setLayoutStatus("Grid fallback");finish();}},8000);
+    try{
+      worker=new Worker(new URL("./layout.worker.ts",import.meta.url),{type:"module"});
+      worker.onmessage=(event:MessageEvent<LayoutResponse>)=>{
+        if(!active)return;
+        const data=event.data;
+        if("positions" in data&&flow.nodes.every(n=>{const p=data.positions[n.id];return p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Math.abs(p.x)<100000&&Math.abs(p.y)<100000;})){
+          setArrangement({flow,positions:data.positions});setLayoutStatus("ELK layout");
+        }else setLayoutStatus("Grid fallback");
+        active=false;clearTimeout(timer);finish();
+      };
+      worker.onerror=()=>{if(active){active=false;clearTimeout(timer);setLayoutStatus("Grid fallback");finish();}};
+      worker.postMessage({nodes:flow.nodes.map(n=>n.id),edges:flow.edges.map(e=>({id:e.id,source:e.fromId,target:e.toId}))} satisfies LayoutRequest);
+    }catch{active=false;clearTimeout(timer);finish();setLayoutStatus("Grid fallback");}
+    return ()=>{active=false;clearTimeout(timer);finish();};
+  },[flow]);
   useEffect(()=>{
     const controller=new AbortController();
     async function boot(){
@@ -67,19 +109,20 @@ function App(){
     if(!workspace||!root)return;
     const controller=new AbortController();setBusy(true);setFlowError("");
     void api<Flow>("/v1/graph/query",controller.signal,{operation:"neighbors",snapshotId:workspace.snapshot.id,roots:[root],mode,direction,depth}).then(data=>{
-      if(!controller.signal.aborted){setFlow(data);setSelected(root);}
+      if(!controller.signal.aborted){setFlow(data);setSelected(root);setSelectedEdge(null);setSourceRequest(null);}
     }).catch(e=>{if(!isAbort(e))setFlowError(fail(e));}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});
     return ()=>controller.abort();
   },[workspace,root,mode,direction,depth]);
-  const display=useMemo(()=>flow?layout(flow,selected):null,[flow,selected]);
+  const positions=arrangement?.flow===flow?arrangement?.positions:undefined;
+  const display=useMemo(()=>flow?layout(flow,selected,positions):null,[flow,selected,positions]);
   const canvasRef=useRef<HTMLDivElement>(null);
   const [viewport,setViewport]=useState<Viewport>({x:0,y:0,zoom:1});
   const bounds=useMemo(()=>{
     if(!flow)return null;
-    const data=layout(flow,null).nodes;
+    const data=layout(flow,null,positions).nodes;
     return {minX:Math.min(...data.map(n=>n.position.x)),minY:Math.min(...data.map(n=>n.position.y)),
       maxX:Math.max(...data.map(n=>n.position.x+230)),maxY:Math.max(...data.map(n=>n.position.y+86))};
-  },[flow]);
+  },[flow,positions]);
   useLayoutEffect(()=>{
     const canvas=canvasRef.current;if(!canvas||!bounds)return;
     const fit=()=>{
@@ -92,7 +135,10 @@ function App(){
   },[bounds,workspace]);
   const detail=flow?.nodes.find(n=>n.id===selected);
   const related=flow?.edges.filter(e=>e.fromId===selected||e.toId===selected)??[];
-  const open=(id:string)=>{setRoot(id);setSelected(id);};
+  const chooseNode=(id:string)=>{setSelected(id);setSelectedEdge(null);setSourceRequest(null);};
+  const chooseEdge=(id:string)=>{setSelectedEdge(id);setSelected(null);setSourceRequest(null);};
+  const edge=flow?.edges.find(e=>e.id===selectedEdge);
+  const open=(id:string)=>{setRoot(id);chooseNode(id);};
   function submit(e:FormEvent){e.preventDefault();if(query.trim()){setSubmitted(query.trim());setTab("search");}}
   if(error)return <main className="welcome"><div className="logo">A</div><h1>Local session unavailable</h1><p>{error}</p><p>Run <code>codeflow open &lt;path&gt;</code> again and open its new session URL.</p></main>;
   if(!workspace)return <main className="welcome" aria-busy="true"><div className="logo">A</div><h1>Opening workspace</h1><p>Connecting to the local graph engine…</p></main>;
@@ -118,16 +164,21 @@ function App(){
           <label>Depth<select value={depth} onChange={e=>setDepth(Number(e.target.value))}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div></div>
         <div className="canvas" ref={canvasRef} aria-busy={busy}>
           {busy&&<span className="canvas-notice">Updating graph…</span>}{flowError&&<span className="canvas-notice error" role="alert">{flowError}</span>}
-          {display&&flow?<ReactFlow key={flow.roots.join(",")+flow.mode+flow.direction+flow.depth} nodes={display.nodes} edges={display.edges} onNodeClick={(_,n)=>setSelected(n.id)} viewport={viewport} onViewportChange={setViewport} minZoom={0.05} maxZoom={2.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable className={theme}><Background gap={22}/><Controls showInteractive={false}/><MiniMap pannable zoomable style={{width:140,height:88}}/></ReactFlow>:<div className="empty-canvas"><span>⌘</span><h2>Explore your code</h2><p>Choose an entry or search for a symbol to build a bounded flow.</p></div>}
+          {display&&flow?<ReactFlow key={flow.roots.join(",")+flow.mode+flow.direction+flow.depth} nodes={display.nodes} edges={display.edges} onNodeClick={(_,n)=>chooseNode(n.id)} onEdgeClick={(_,e)=>chooseEdge(e.id)} viewport={viewport} onViewportChange={setViewport} minZoom={0.05} maxZoom={2.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable className={theme}><Background gap={22}/><Controls showInteractive={false}/><MiniMap pannable zoomable style={{width:140,height:88}}/></ReactFlow>:<div className="empty-canvas"><span>⌘</span><h2>Explore your code</h2><p>Choose an entry or search for a symbol to build a bounded flow.</p></div>}
         </div>
-        <div className="graph-footer"><span>{flow?flow.nodes.length+" nodes · "+flow.edges.length+" edges":"No graph selected"}</span><span>{flow?.truncated?"Truncated: "+flow.truncationReason:"Static analysis · not a runtime trace"}</span></div>
-        <details className="node-list"><summary>Text alternative — graph nodes</summary>{flow?.nodes.map(n=><button key={n.id} onClick={()=>setSelected(n.id)}>{name(n)} · {n.source?.relativePath??"Boundary"}</button>)}</details>
+        <div className="graph-footer"><span>{flow?flow.nodes.length+" nodes · "+flow.edges.length+" edges":"No graph selected"}</span><span>{flow?layoutStatus+" · ":""}{flow?.truncated?"Truncated: "+flow.truncationReason:"Static analysis · not a runtime trace"}</span></div>
+        <details className="node-list"><summary>Text alternative — graph nodes</summary>{flow?.nodes.map(n=><button key={n.id} onClick={()=>chooseNode(n.id)}>{name(n)} · {n.source?.relativePath??"Boundary"}</button>)}</details>
       </main>
       <aside className="inspector" aria-label="Inspector"><div className="section-label">INSPECTOR</div>{detail?<><span className="kind">{"kind" in detail.node?detail.node.kind:"file"}</span><h2>{name(detail)}</h2><p className="path-text">{detail.source?.relativePath??"External or unresolved boundary"}{"span" in detail.node&&detail.node.span?":"+detail.node.span.start.line:""}</p>
         {"name" in detail.node&&<button className="primary" onClick={()=>open(detail.id)}>Explore from here</button>}
         {"reason" in detail.node&&<p className="notice">{detail.node.reason}</p>}
-        <div className="section-label separated">RELATIONS · {related.length}</div><div className="relation-list">{related.map(e=><div key={e.id} className="relation"><strong>{e.kind}</strong><span className="kind">{e.resolution}</span><small>{name(flow!.nodes.find(n=>n.id===(e.fromId===detail.id?e.toId:e.fromId))!)}</small></div>)}</div>
-        </>:<p className="muted">Select a node to inspect its context.</p>}</aside>
+        {detail.source&&"span" in detail.node&&detail.node.span&&<button onClick={()=>{if(detail.source&&"span" in detail.node&&detail.node.span)setSourceRequest({fileId:detail.source.fileId,span:detail.node.span,hash:detail.source.contentHash});}}>View code</button>}
+        <div className="section-label separated">RELATIONS · {related.length}</div><div className="relation-list">{related.map(e=><button key={e.id} className="relation" onClick={()=>chooseEdge(e.id)}><strong>{e.kind}</strong><span className="kind">{e.resolution}</span><small>{name(flow!.nodes.find(n=>n.id===(e.fromId===detail.id?e.toId:e.fromId))!)}</small></button>)}</div>
+        </>:edge?<><span className="kind">{edge.resolution}</span><h2>{edge.kind}</h2><p className="muted">{edge.resolution==="resolved"?"Statically resolved relation":"Candidate or boundary; runtime execution not proven"}</p>
+          <div className="section-label separated">EVIDENCE · {edge.evidence.length}</div>
+          {edge.evidence.slice(0,50).map((ev,i)=><div className="evidence" key={i}><strong>{ev.ruleId} · {ev.adapterVersion}</strong><p>{ev.rationale}</p><small>Line {ev.span.start.line}:{ev.span.start.column}</small><button onClick={()=>setSourceRequest({fileId:ev.fileId,span:ev.span,hash:ev.sourceHash})}>View evidence {i+1}</button></div>)}
+          {edge.evidence.length>50&&<p className="muted">Showing first 50 evidence sites.</p>}</>:<p className="muted">Select a node or edge to inspect its context.</p>}
+        {sourceRequest&&<SourcePreview key={sourceRequest.fileId+":"+sourceRequest.span.start.line+":"+sourceRequest.span.start.column+":"+sourceRequest.hash} request={sourceRequest} snapshotId={workspace.snapshot.id}/>}</aside>
     </div>
     <footer className="bottom"><span><i className="local-dot"/> Local only · no telemetry</span><span>{workspace.snapshot.coverage.parsed}/{workspace.snapshot.coverage.eligible} files parsed · {workspace.counts.symbols} symbols · {workspace.counts.entries} entries</span></footer>
   </div>;
