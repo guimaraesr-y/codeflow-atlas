@@ -7,7 +7,7 @@ import {linkHTTP} from "./integrations.js";
 export {discover,readIndexedSource} from "./discovery.js";
 export {findPython} from "./python-runtime.js";
 
-const version="index-0.8";
+const version="index-0.9";
 type Partition="ts"|"python";
 export interface PartitionReader {
   rootKey:string;

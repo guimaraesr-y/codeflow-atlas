@@ -1,4 +1,5 @@
 import ts from "typescript";
+import {commonJSCandidates} from "./commonjs.js";
 import {buildCFG} from "./cfg.js";
 import {analyzeFrameworks} from "./frameworks.js";
 import { projectResolution } from "./projects.js";
@@ -10,7 +11,7 @@ export interface AnalyzerInput { source: Source; text?: string }
 export interface Facts { sources: Source[]; symbols: SymbolNode[]; boundaries: Graph["boundaries"]; controls:Graph["controls"]; edges: Edge[]; diagnostics: Diagnostic[] }
 const digest=(s:string)=>createHash("sha256").update(s).digest("hex");
 const virtual=(p:string)=>"/workspace/"+p;
-const version="ts-0.5";
+const version="ts-0.6";
 type Executable=ts.FunctionDeclaration|ts.FunctionExpression|ts.ArrowFunction|ts.MethodDeclaration|ts.ConstructorDeclaration|ts.GetAccessorDeclaration|ts.SetAccessorDeclaration;
 function executable(n:ts.Node):n is Executable {
   return ts.isFunctionDeclaration(n)||ts.isFunctionExpression(n)||ts.isArrowFunction(n)||ts.isMethodDeclaration(n)||ts.isConstructorDeclaration(n)||ts.isGetAccessorDeclaration(n)||ts.isSetAccessorDeclaration(n);
@@ -199,12 +200,15 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
     }
   }
   function moduleTarget(sf:ts.SourceFile,name:string,usage?:"import"|"require") {
-    const resolved=projects.resolve(name,sf.fileName,usage).resolvedModule;
+    const lookup=projects.resolve(name,sf.fileName,usage),resolved=lookup.resolvedModule;
     const module=resolved&&moduleMap.get(resolved.resolvedFileName);
-    if(module) return {to:module,resolution:projects.uncertain.has(sf.fileName)?"inferred" as const:"resolved" as const};
+    if(module) return {to:module,resolution:lookup.atlasDirectoryFallback||projects.uncertain.has(sf.fileName)?"inferred" as const:"resolved" as const};
     const internal=projects.isInternal(name,sf.fileName);
     return {to:boundary(internal?"unresolved":"external",name,internal?"Module not resolved inside workspace":"Module outside indexed workspace"),resolution:internal?"unresolved" as const:"external" as const};
   }
+  const commonjs=commonJSCandidates({checker,files:parsed,nodeMap,mutated,dynamicFiles,target,
+    commonJS:file=>projects.commonJS(file)&&!projects.uncertain.has(file)&&sourceMap.get(file)?.parseStatus==="parsed",resolve:(name,file)=>projects.resolve(name,file,"require").resolvedModule?.resolvedFileName,
+    internal:(name,file)=>projects.isInternal(name,file)});
   for(const sf of parsed) {
     const source=sourceMap.get(sf.fileName)!;
     const module=moduleMap.get(sf.fileName)!;
@@ -254,7 +258,14 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
           const symbol=checker.getSymbolAtLocation(property?expr.name:expr);
           let t=typeOnly(symbol)?undefined:target(symbol);
           if(t&&t.kind==="class"&&!ts.isNewExpression(n))t=undefined;
-          let resolution:Edge["resolution"]="resolved";
+          const cjs=!typeOnly(symbol)?commonjs(expr):{};
+          if(cjs.recognized){
+            t=undefined;
+            if(cjs.target&&source.parseStatus==="parsed"&&sourceById.get(cjs.target.fileId)?.parseStatus==="parsed"&&
+              !projects.uncertain.has(sf.fileName)&&!projects.uncertain.has(virtual(sourceById.get(cjs.target.fileId)!.relativePath)))t=cjs.target;
+          }
+          if(t&&t.kind==="class"&&!ts.isNewExpression(n))t=undefined;
+          let resolution:Edge["resolution"]=cjs.target?"inferred":"resolved";
           if(t&&(property||t.attributes.declarationOnly===true||source.parseStatus!=="parsed"||sourceById.get(t.fileId)?.parseStatus!=="parsed"||dynamicFiles.has(sf.fileName)||projects.uncertain.has(sf.fileName))) resolution="inferred";
           if(t&&ts.isNewExpression(n)&&t.kind==="class") {
             const cls=t;
@@ -263,7 +274,7 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
             else resolution="inferred";
           }
           // A type-checker signature alone is not proof of a runtime target.
-          if(!t&&!typeOnly(symbol)&&!mutated.has(symbol as ts.Symbol)&&(property||ts.isIdentifier(expr))) {
+          if(!t&&!cjs.recognized&&!typeOnly(symbol)&&!mutated.has(symbol as ts.Symbol)&&(property||ts.isIdentifier(expr))) {
             const sig=checker.getResolvedSignature(n);
             const mapped=sig?.declaration&&nodeMap.get(sig.declaration);
             if(mapped&&property) {t=mapped;resolution="inferred";}
@@ -272,7 +283,7 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
             const cb=nodeMap.get(arg)??(ts.isIdentifier(arg)?target(checker.getSymbolAtLocation(arg)):undefined);
             if(cb&&["function","method","arrow","closure"].includes(cb.kind)) addEdge(sf,arg,current,cb,"callback_candidate","inferred","A-07","Callable passed as argument; invocation is not proven");
           }
-          if(property&&!ts.isNewExpression(n)) {
+          if(property&&!cjs.recognized&&!ts.isNewExpression(n)) {
             const receiver=checker.getTypeAtLocation(expr.expression);
             if(receiver.isUnion()) {
               const candidates=new Map<string,SymbolNode>();
@@ -295,11 +306,11 @@ export function analyzeTypeScript(inputs:readonly AnalyzerInput[],configs:Readon
             }
           }
           const mod=importedModule(symbol);
-          const ext=!typeOnly(symbol)&&mod&&!t&&moduleTarget(sf,mod).resolution==="external";
+          const ext=!t&&(cjs.external||(!typeOnly(symbol)&&mod&&moduleTarget(sf,mod).resolution==="external"));
           const to=t??boundary(ext?"external":"unresolved",expr.getText(sf),ext?"Imported outside workspace":"No unique static target");
           if(!t) resolution=ext?"external":"unresolved";
           const kind=ts.isNewExpression(n)?"constructs":"calls";
-          addEdge(sf,n,current,to,kind,resolution,t?"A-05":"A-13",t?(resolution==="resolved"?"Lexical binding with unique implementation":"Static candidate; runtime dispatch not proven"):"Target not statically established");
+          addEdge(sf,n,current,to,kind,resolution,t?(cjs.target?"A-18":"A-05"):cjs.external?"A-18":"A-13",t?(cjs.target?"Literal CommonJS export candidate; runtime mutation not ruled out":resolution==="resolved"?"Lexical binding with unique implementation":"Static candidate; runtime dispatch not proven"):cjs.external?"Literal require of module outside indexed workspace":"Target not statically established");
           if(ts.isAwaitExpression(n.parent)) addEdge(sf,n.parent,current,to,"awaits",resolution,"A-08","Await expression at this call site");
         }
       }
