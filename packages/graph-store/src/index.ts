@@ -4,7 +4,7 @@ import {lstatSync,realpathSync,openSync,closeSync,constants} from "node:fs";
 import {resolve,relative,isAbsolute,sep,join} from "node:path";
 import {Graph,PortableView,type StoredView,WorkspacePreferences,defaultPreferences} from "@codeflow/contracts";
 
-const version=2, maxBytes=128*1024*1024, retention=3;
+const version=2, maxBytes=128*1024*1024, maxViewBytes=24*1024, retention=3;
 const hash=(s:string)=>createHash("sha256").update(s).digest("hex");
 const within=(parent:string,child:string)=>{const r=relative(parent,child);return r===""||(!isAbsolute(r)&&r!==".."&&!r.startsWith(".."+sep));};
 function realDirectory(path:string){
@@ -31,10 +31,10 @@ function encode(value:unknown):Payload{
   if(Buffer.byteLength(body)>maxBytes)throw new Error("Cache payload limit");
   return {body,digest:hash(body)};
 }
-function decode(row:unknown):unknown{
+function decode(row:unknown,limit=maxBytes):unknown{
   if(!row)return undefined;
   const r=row as Payload;
-  if(typeof r.body!=="string"||Buffer.byteLength(r.body)>maxBytes||hash(r.body)!==r.digest)throw new Error("Cache integrity check failed");
+  if(typeof r.body!=="string"||Buffer.byteLength(r.body)>limit||hash(r.body)!==r.digest)throw new Error("Cache integrity check failed");
   return JSON.parse(r.body);
 }
 export type Partition="ts"|"python";
@@ -87,7 +87,7 @@ export class GraphStore{
     }catch(e){db.close();throw e;}
   }
   readPartition(language:Partition,key:string):unknown{
-    return decode(this.db.prepare("SELECT body,digest FROM partitions WHERE language=? AND cache_key=?").get(language,key));
+    return decode(this.db.prepare("SELECT CASE WHEN length(CAST(body AS BLOB))<=? THEN body ELSE NULL END AS body,digest FROM partitions WHERE language=? AND cache_key=?").get(maxBytes,language,key));
   }
   publish(graph:Graph,parts?:{language:Partition;key:string;facts:unknown}[]){
     const parsed=Graph.parse(graph);
@@ -97,7 +97,7 @@ export class GraphStore{
     let canonical=parsed;
     db.exec("BEGIN IMMEDIATE");
     try{
-      const existing=db.prepare("SELECT body,digest FROM snapshots WHERE id=?").get(parsed.snapshot.id);
+      const existing=db.prepare("SELECT CASE WHEN length(CAST(body AS BLOB))<=? THEN body ELSE NULL END AS body,digest FROM snapshots WHERE id=?").get(maxBytes,parsed.snapshot.id);
       if(existing){
         const old=Graph.parse(decode(existing));
         const normalize=(g:Graph)=>JSON.stringify({...g,snapshot:{...g.snapshot,createdAt:""}});
@@ -118,14 +118,14 @@ export class GraphStore{
   latest(id?:string):Graph|undefined{
     const selected=id??this.db.prepare("SELECT value FROM metadata WHERE key='latest'").get()?.value;
     if(typeof selected!=="string")return undefined;
-    const raw=decode(this.db.prepare("SELECT body,digest FROM snapshots WHERE id=?").get(selected));
+    const raw=decode(this.db.prepare("SELECT CASE WHEN length(CAST(body AS BLOB))<=? THEN body ELSE NULL END AS body,digest FROM snapshots WHERE id=?").get(maxBytes,selected));
     if(raw===undefined)return undefined;
     const graph=Graph.parse(raw);
     if(graph.snapshot.id!==selected||graph.snapshot.status!=="complete")throw new Error("Invalid persisted snapshot");
     return graph;
   }
   readPreferences():WorkspacePreferences{
-    const row=this.db.prepare("SELECT value FROM metadata WHERE key='preferences:v1'").get();
+    const row=this.db.prepare("SELECT CASE WHEN length(CAST(value AS BLOB))<=1024 THEN value ELSE NULL END AS value FROM metadata WHERE key='preferences:v1'").get();
     if(!row)return {...defaultPreferences};
     if(typeof row.value!=="string"||Buffer.byteLength(row.value)>1024)throw new Error("Invalid workspace preferences");
     return WorkspacePreferences.parse(JSON.parse(row.value));
@@ -137,15 +137,15 @@ export class GraphStore{
   }
   listViews():StoredView[]{
     if(Number(this.db.prepare("PRAGMA user_version").get()?.user_version)!==2)return [];
-    return this.db.prepare("SELECT id,body,digest,created_at FROM saved_views ORDER BY created_at DESC,id LIMIT 100").all().map(row=>{
-      const view=PortableView.parse(decode(row));
+    return this.db.prepare("SELECT id,CASE WHEN length(CAST(body AS BLOB))<=? THEN body ELSE NULL END AS body,digest,created_at FROM saved_views ORDER BY created_at DESC,id LIMIT 100").all(maxViewBytes).map(row=>{
+      const view=PortableView.parse(decode(row,maxViewBytes));
       if(typeof row.id!=="string"||typeof row.created_at!=="string")throw new Error("Invalid saved view");
       return {id:row.id,createdAt:row.created_at,view};
     });
   }
   saveView(input:PortableView):StoredView{
     const view=PortableView.parse(input),encoded=encode(view);
-    if(Buffer.byteLength(encoded.body)>24*1024)throw new Error("Saved view payload limit");
+    if(Buffer.byteLength(encoded.body)>maxViewBytes)throw new Error("Saved view payload limit");
     const result={id:randomUUID(),createdAt:new Date().toISOString(),view},db=this.db;
     db.exec("BEGIN IMMEDIATE");
     try{

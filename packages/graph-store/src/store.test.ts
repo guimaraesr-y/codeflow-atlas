@@ -190,3 +190,15 @@ test("workspace preferences persist independently and reject invalid values",t=>
     assert.deepEqual(store.readPreferences(),{theme:"light",defaultDepth:4});
   }finally{store.close();}
 });
+
+test("oversized persisted view and preferences are rejected rather than materialized as valid records",t=>{
+  const {workspace,cache}=setup(t);
+  const writer=new GraphStore(workspace,cache);writer.close();
+  const db=new DatabaseSync(cacheLocation(workspace,cache).path);
+  db.exec("INSERT INTO saved_views VALUES ('oversized',hex(zeroblob(13000)),'invalid','2026-12-09T00:00:00Z')");
+  db.exec("INSERT INTO metadata VALUES ('preferences:v1',hex(zeroblob(600)))");db.close();
+  const store=new GraphStore(workspace,cache);try{
+    assert.throws(()=>store.listViews(),/integrity/);
+    assert.throws(()=>store.readPreferences(),/Invalid workspace preferences/);
+  }finally{store.close();}
+});

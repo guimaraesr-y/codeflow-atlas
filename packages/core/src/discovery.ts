@@ -32,18 +32,18 @@ const same = (a: string,b: string) => process.platform === "win32" ? a.toLowerCa
 const resolveCheckedPath=process.platform==="win32"?realpathSync.native:realpathSync;
 function boundedRead(root: string, path: string, limit: number): Buffer {
   const before=lstatSync(path);
-  if (!before.isFile() || before.isSymbolicLink() || before.size>limit) throw new Error("unsafe or oversized file");
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink!==1 || before.size>limit) throw new Error("unsafe or oversized file");
   const real=resolveCheckedPath(path);
   if(!within(root,real) || !same(real,path)) throw new Error("path escaped or redirected");
   const fd=openSync(path, constants.O_RDONLY | (process.platform==="win32"?0:constants.O_NOFOLLOW));
   try {
     const stat=fstatSync(fd);
-    if(!stat.isFile() || stat.size>limit || stat.ino!==before.ino || stat.dev!==before.dev) throw new Error("file changed");
+    if(!stat.isFile() || stat.nlink!==1 || stat.size>limit || stat.ino!==before.ino || stat.dev!==before.dev) throw new Error("file changed");
     const data=Buffer.alloc(stat.size+1);
     let offset=0;
     while(offset<data.length) { const n=readSync(fd,data,offset,data.length-offset,null); if(!n) break; offset+=n; }
     const after=fstatSync(fd);
-    if(offset!==stat.size || after.size!==stat.size || after.mtimeMs!==stat.mtimeMs || !same(resolveCheckedPath(path),real)) throw new Error("file changed during read");
+    if(offset!==stat.size || after.nlink!==1 || after.size!==stat.size || after.mtimeMs!==stat.mtimeMs || !same(resolveCheckedPath(path),real)) throw new Error("file changed during read");
     return data.subarray(0,offset);
   } finally {closeSync(fd);}
 }
