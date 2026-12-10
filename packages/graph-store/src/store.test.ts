@@ -143,3 +143,62 @@ test("historical reads are read-only and missing cache is not created",t=>{
     assert.throws(()=>reader.publish(graph,[]));
   }finally{reader.close();}
 });
+
+test("v1 cache migrates without losing snapshots; views survive snapshot retention",t=>{
+  const {workspace,cache}=setup(t);
+  writeFileSync(join(workspace,"a.ts"),"function a(){}");
+  let store=new GraphStore(workspace,cache);
+  const {graph}=indexWithCache(workspace,store);store.close();
+  const db=new DatabaseSync(cacheLocation(workspace,cache).path);
+  db.exec("DROP TABLE saved_views; PRAGMA user_version=1;");db.close();
+  const reader=new GraphStore(workspace,cache,{readOnly:true});assert.deepEqual(reader.latest(),graph);assert.deepEqual(reader.listViews(),[]);reader.close();
+  store=new GraphStore(workspace,cache);
+  const view={schemaVersion:1 as const,name:"First",snapshotId:graph.snapshot.id,root:graph.symbols[0]!.id,mode:"calls" as const,direction:"out" as const,depth:2,filter:{},fileGraph:false,fileMode:"dependencies" as const,pathPair:null,pathDepth:20,cfgOwnerId:null,groupMode:"none" as const};
+  const saved=store.saveView(view);assert.deepEqual(store.latest(),graph);store.close();
+  store=new GraphStore(workspace,cache);try{
+    assert.deepEqual(store.listViews(),[saved]);
+    for(let i=0;i<4;i++){writeFileSync(join(workspace,"a.ts"),"function f"+i+"(){}");indexWithCache(workspace,store);}
+    assert.equal(store.latest(graph.snapshot.id),undefined);assert.deepEqual(store.listViews(),[saved]);
+    assert.equal(store.deleteView(saved.id),true);assert.equal(store.deleteView(saved.id),false);assert.deepEqual(store.listViews(),[]);
+  }finally{store.close();}
+});
+
+test("durable full reindex publishes snapshot without replacing language partition cache",t=>{
+  const {workspace,cache}=setup(t);const file=join(workspace,"a.ts");
+  writeFileSync(file,"function a(){}");
+  const store=new GraphStore(workspace,cache);try{
+    const before=indexWithCache(workspace,store).graph;
+    const nextFile=join(workspace,"b.py");writeFileSync(nextFile,"def b(): pass");
+    const next=indexWorkspace(workspace);assert.notEqual(before.snapshot.id,next.snapshot.id);
+    assert.deepEqual(store.publish(next),next);assert.deepEqual(store.latest(),next);
+    const reuse=indexWithCache(workspace,store);assert.deepEqual(reuse.stats.reused,["ts"]);assert.deepEqual(reuse.stats.analyzed,["python"]);
+    assert.deepEqual(reuse.graph,next);
+    const partial=structuredClone(next);partial.snapshot.status="partial";
+    assert.throws(()=>store.publish(partial),/complete/);assert.deepEqual(store.latest(),next);
+  }finally{store.close();}
+});
+
+test("workspace preferences persist independently and reject invalid values",t=>{
+  const {workspace,cache}=setup(t);
+  let store=new GraphStore(workspace,cache);
+  assert.deepEqual(store.readPreferences(),{theme:"dark",defaultDepth:2});
+  store.savePreferences({theme:"light",defaultDepth:4});store.close();
+  store=new GraphStore(workspace,cache);
+  try{
+    assert.deepEqual(store.readPreferences(),{theme:"light",defaultDepth:4});
+    assert.throws(()=>store.savePreferences({theme:"light",defaultDepth:99}));
+    assert.deepEqual(store.readPreferences(),{theme:"light",defaultDepth:4});
+  }finally{store.close();}
+});
+
+test("oversized persisted view and preferences are rejected rather than materialized as valid records",t=>{
+  const {workspace,cache}=setup(t);
+  const writer=new GraphStore(workspace,cache);writer.close();
+  const db=new DatabaseSync(cacheLocation(workspace,cache).path);
+  db.exec("INSERT INTO saved_views VALUES ('oversized',hex(zeroblob(13000)),'invalid','2026-12-09T00:00:00Z')");
+  db.exec("INSERT INTO metadata VALUES ('preferences:v1',hex(zeroblob(600)))");db.close();
+  const store=new GraphStore(workspace,cache);try{
+    assert.throws(()=>store.listViews(),/integrity/);
+    assert.throws(()=>store.readPreferences(),/Invalid workspace preferences/);
+  }finally{store.close();}
+});

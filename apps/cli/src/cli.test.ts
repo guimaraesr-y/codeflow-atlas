@@ -94,3 +94,51 @@ test("framework entry is searchable and navigable through handler and service wi
   assert.ok(g.nodes.some((n:{node:{name:string};distance:number})=>n.node.name==="persist"&&n.distance===2));
   assert.ok(g.edges.some((e:{kind:string;resolution:string})=>e.kind==="handles"&&e.resolution==="inferred"));
 });
+
+test("reindex worker reads current workspace in an isolated process",async t=>{
+  const {realpathSync}=await import("node:fs"),{reindexWorkspace}=await import("./reindex.js");
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"atlas-reindex-")));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  writeFileSync(join(root,"a.ts"),"export function before(){}");
+  const phases:string[]=[];
+  const a=await reindexWorkspace(root,event=>phases.push(event.phase));assert.equal(a.snapshot.status,"complete");
+  assert.deepEqual(phases,["discovery","typescript","python","integrations","validation"]);
+  writeFileSync(join(root,"a.ts"),"export function after(){}");
+  const b=await reindexWorkspace(root);assert.notEqual(a.snapshot.id,b.snapshot.id);
+  assert.ok(b.symbols.some(s=>s.name==="after"));assert.ok(!b.symbols.some(s=>s.name==="before"));
+});
+
+test("cached reindex stages partitions without publication and commits only on explicit acceptance",async t=>{
+  const {realpathSync}=await import("node:fs"),{prepareReindexWorkspace}=await import("./reindex.js");
+  const {GraphStore}=await import("@codeflow/graph-store"),{indexWithCache,indexWorkspace}=await import("@codeflow/core");
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"atlas-stage-"))),cache=realpathSync(mkdtempSync(join(tmpdir(),"atlas-stage-cache-")));
+  t.after(()=>{rmSync(root,{recursive:true,force:true});rmSync(cache,{recursive:true,force:true});});
+  writeFileSync(join(root,"a.ts"),"export function before(){}");writeFileSync(join(root,"b.py"),"def b(): pass");
+  const store=new GraphStore(root,cache);
+  try{
+    const before=indexWithCache(root,store).graph;
+    writeFileSync(join(root,"a.ts"),"export function after(){}");
+    const staged=await prepareReindexWorkspace(root,cache);
+    assert.equal(staged.graph.snapshot.id,indexWorkspace(root).snapshot.id);
+    assert.equal(staged.parts?.length,2);assert.deepEqual(store.latest(),before);
+    store.publish(staged.graph,staged.parts);
+    assert.deepEqual(indexWithCache(root,store).stats.reused,["ts","python"]);
+    assert.equal(store.latest()?.snapshot.id,staged.graph.snapshot.id);
+    writeFileSync(join(root,"a.ts"),"export function broken(");
+    const partial=await prepareReindexWorkspace(root,cache);
+    assert.equal(partial.graph.snapshot.status,"partial");assert.deepEqual(partial.parts,[]);
+    assert.equal(store.latest()?.snapshot.id,staged.graph.snapshot.id);
+  }finally{store.close();}
+});
+
+test("real reindex process cancellation rejects promptly during analysis and permits next job",async t=>{
+  const {realpathSync}=await import("node:fs"),{reindexWorkspace}=await import("./reindex.js");
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"atlas-cancel-")));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  for(let i=0;i<600;i++)writeFileSync(join(root,"a"+i+".ts"),"export function f"+i+"(){return "+i+";}");
+  const abort=new AbortController();let started=0;
+  await assert.rejects(reindexWorkspace(root,event=>{
+    if(event.phase==="typescript"){started=performance.now();setTimeout(()=>abort.abort(),100);}
+  },abort.signal),/cancelled/);
+  assert.ok(started>0);assert.ok(performance.now()-started<3000,"Cancellation exceeded 3s");
+  await assert.rejects(reindexWorkspace(root,undefined,abort.signal),/cancelled/);
+  const next=await reindexWorkspace(root);assert.equal(next.snapshot.status,"complete");assert.equal(next.sources.length,600);
+});

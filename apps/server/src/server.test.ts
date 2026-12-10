@@ -51,6 +51,13 @@ test("real loopback API: one-time bootstrap, host/origin/CSRF guards and bounded
   assert.equal(search.status,200);assert.equal((await search.json() as {total:number}).total,1);
   assert.equal((await fetch(url("/v1/search?q=run&snapshotId=stale"),{headers:{Cookie}})).status,409);
   assert.equal((await fetch(url("/v1/search?q=run&snapshotId=snap1&extra=1"),{headers:{Cookie}})).status,400);
+  const view={schemaVersion:1,name:"Sample",snapshotId:"snap1",root:"a",mode:"calls",direction:"out",depth:2,filter:{},fileGraph:false,fileMode:"dependencies",pathPair:null,pathDepth:20,cfgOwnerId:null,groupMode:"file"};
+  const validated=await post("/v1/views/validate",view,{Cookie});
+  assert.equal(validated.status,200);assert.equal((await validated.json() as {recipe:{root:string}}).recipe.root,"a");
+  assert.equal((await post("/v1/views/validate",{...view,snapshotId:"old"},{Cookie})).status,409);
+  assert.equal((await post("/v1/views/validate",{...view,root:"missing"},{Cookie})).status,409);
+  assert.equal((await post("/v1/views/validate",{...view,source:"injected"},{Cookie})).status,400);
+  assert.equal((await post("/v1/views/validate",view)).status,401);
   const flow=await post("/v1/graph/query",{operation:"neighbors",snapshotId:"snap1",roots:["a"],depth:2},{Cookie});
   assert.equal(flow.status,200);assert.equal((await flow.json() as {nodes:unknown[]}).nodes.length,1);
   assert.equal((await post("/v1/graph/query",{operation:"neighbors",snapshotId:"snap1",roots:["a"],depth:101},{Cookie})).status,400);
@@ -59,4 +66,48 @@ test("real loopback API: one-time bootstrap, host/origin/CSRF guards and bounded
   assert.equal((await fetch(url("/v1/source/f1?snapshotId=snap1"),{headers:{Cookie}})).status,200);
   stale=true;assert.equal((await fetch(url("/v1/source/f1?snapshotId=snap1"),{headers:{Cookie}})).status,409);
   assert.equal((await fetch(url("/v1/source/unknown?snapshotId=snap1"),{headers:{Cookie}})).status,404);
+});
+
+test("reindex jobs publish only complete snapshots, retain old reads and cancel without publication",async t=>{
+  type Prepared={graph:Graph;parts:{language:"ts";key:string;facts:unknown}[]};
+  let resolveJob:(g:Graph|Prepared)=>void=()=>{},rejectJob:()=>void=()=>{};
+  const staged=(graph:Graph):Prepared=>({graph,parts:[{language:"ts",key:"a".repeat(64),facts:{test:true}}]});
+  const committedParts:unknown[]=[];
+  const published:string[]=[];
+  let failPublish=false;let currentSignal:AbortSignal|undefined;
+  const server=await startServer(graph(),{workspaceName:"fixture",publishReindex:(g,parts)=>{if(failPublish)throw new Error("disk unavailable");published.push(g.snapshot.id);committedParts.push(parts);return g;},reindex:(progress,signal)=>new Promise<Graph|Prepared>((resolve,reject)=>{currentSignal=signal;progress({phase:"discovery"});progress({phase:"typescript",files:1});progress({phase:"discovery"});resolveJob=resolve;rejectJob=()=>reject(new Error("failure"));})});
+  t.after(()=>server.close());
+  const post=(path:string,body:unknown,cookie?:string)=>fetch(server.origin+path,{method:"POST",headers:{"Content-Type":"application/json","Origin":server.origin,"X-Atlas-CSRF":"1",...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)});
+  const session=await post("/v1/session",{token:new URL(server.launchUrl).hash.slice("#bootstrap=".length)});
+  const cookie=session.headers.get("set-cookie")!.split(";")[0]!;
+  const get=async(path:string)=>fetch(server.origin+path,{headers:{Cookie:cookie}});
+  const current=async()=>(await (await get("/v1/workspaces/current")).json() as {snapshot:{id:string}}).snapshot.id;
+  type Job={id:string;status:string;progress?:{phase:string;files?:number};resultSnapshotId?:string;failure?:{items:{relativePath?:string;code:string}[];total:number}};
+  const status=async()=>(await (await get("/v1/jobs/current")).json() as {job:Job|null}).job;
+  const start=async(snapshotId:string)=>{
+    const response=await post("/v1/jobs/reindex",{snapshotId},cookie);assert.equal(response.status,202);
+    return (await response.json() as {job:Job}).job;
+  };
+  const wait=async(expected:string)=>{
+    for(let i=0;i<100;i++){const job=await status();if(job?.status===expected)return job;await new Promise(r=>setTimeout(r,10));}
+    assert.fail("Job did not reach "+expected);
+  };
+  const next=(id:string):Graph=>{const g=graph();g.snapshot.id=id;g.symbols[0]!.name="updated";return g;};
+  assert.equal((await fetch(server.origin+"/v1/jobs/current")).status,401);
+  assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1",root:"elsewhere"},cookie)).status,400);
+  const first=await start("snap1");
+  assert.deepEqual((await status())?.progress,{phase:"typescript",files:1});
+  assert.equal(await current(),"snap1");
+  assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1"},cookie)).status,409);
+  assert.equal((await post("/v1/jobs/"+first.id+"/cancel",{},cookie)).status,202);
+  assert.equal((await status())?.status,"cancelling");assert.equal(currentSignal?.aborted,true);
+  assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1"},cookie)).status,409);
+  resolveJob(staged(next("cancelled-result")));await wait("cancelled");assert.equal(await current(),"snap1");
+  await start("snap1");resolveJob(staged(next("snap2")));assert.equal((await wait("completed")).resultSnapshotId,"snap2");
+  assert.equal(await current(),"snap2");assert.equal((await get("/v1/files?snapshotId=snap1")).status,409);
+  assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1"},cookie)).status,409);
+  await start("snap2");const partial=next("partial");partial.snapshot.status="partial";partial.diagnostics.push({severity:"error",code:"SYNTAX",message:"Invalid fixture",recoverable:true,fileId:"f1"});resolveJob(partial);const failed=await wait("failed");assert.equal(failed?.failure?.total,1);assert.equal(failed?.failure?.items[0]?.relativePath,"src/a.ts");assert.equal(await current(),"snap2");
+  await start("snap2");rejectJob();await wait("failed");assert.equal(await current(),"snap2");
+  failPublish=true;await start("snap2");resolveJob(next("disk-failed"));await wait("failed");assert.equal(await current(),"snap2");
+  assert.deepEqual(published,["snap2"]);assert.deepEqual(committedParts,[staged(next("snap2")).parts]);
 });

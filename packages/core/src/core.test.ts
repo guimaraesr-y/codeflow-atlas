@@ -1,7 +1,7 @@
 import {readIndexedSource} from "./discovery.js";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSync, existsSync, realpathSync, renameSync, linkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { discover,indexWorkspace } from "./index.js";
@@ -419,4 +419,39 @@ test("source inspector verifies indexed identity, content hash and traversal rej
   assert.throws(()=>readIndexedSource(p,{...source,relativePath:"../a.ts"}));
   writeFileSync(file,"function b(){}");
   assert.throws(()=>readIndexedSource(p,source));
+});
+
+test("canonical path checks preserve Unicode paths and reject an indexed directory replaced by a junction",t=>{
+  const root=realpathSync(temp(t)),outside=realpathSync(temp(t));
+  const dir=join(root,"módulo com espaços"),old=join(root,"old");
+  mkdirSync(dir);const content="export function a(){}";
+  writeFileSync(join(dir,"a.ts"),content);
+  writeFileSync(join(outside,"a.ts"),content);
+  const g=indexWorkspace(root),source=g.sources.find(s=>s.relativePath==="módulo com espaços/a.ts")!;
+  assert.ok(source);assert.equal(readIndexedSource(root,source),content);
+  renameSync(dir,old);
+  symlinkSync(outside,dir,process.platform==="win32"?"junction":"dir");
+  // Even identical bytes outside the root cannot satisfy the indexed source check.
+  assert.throws(()=>readIndexedSource(root,source));
+  const result=discover(root);
+  assert.ok(result.diagnostics.some(d=>d.code==="LINK_SKIPPED"));
+  assert.ok(!result.files.some(f=>f.source.relativePath.startsWith("módulo com espaços/")));
+});
+
+test("hard-linked source and configuration are refused, including an indexed file linked after analysis",t=>{
+  const root=realpathSync(temp(t)),outside=realpathSync(temp(t));
+  const file=join(root,"a.ts"),content="export function a(){}";
+  writeFileSync(file,content);
+  const graph=indexWorkspace(root),source=graph.sources[0]!;
+  assert.equal(readIndexedSource(root,source),content);
+  // Hard links may point outside the workspace despite an apparently contained canonical path.
+  linkSync(file,join(outside,"linked.ts"));
+  assert.throws(()=>readIndexedSource(root,source));
+  writeFileSync(join(outside,"b.ts"),"export function outside(){}");
+  linkSync(join(outside,"b.ts"),join(root,"b.ts"));
+  writeFileSync(join(outside,"config.json"),'{"type":"module"}');
+  linkSync(join(outside,"config.json"),join(root,"package.json"));
+  const d=discover(root);
+  assert.equal(d.files.length,0);assert.equal(d.configs.size,0);assert.equal(d.partial,true);
+  assert.equal(d.diagnostics.filter(x=>x.code==="FILE_SKIPPED").length,3);
 });

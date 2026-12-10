@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: ciclo 6a mergeado (PR #12, 159fa1e); 6b (PR #13) e 6c (layout/inspector) seguem gates de CI. Jobs, CFG visual, path, histórico, views e exportações ainda pendentes. Ciclos 1–5d mergeados.
+- Implementação: PRs #1–18 mergeados; pilha #19–39 com reindexação, persistência, diagnósticos, acessibilidade, benchmarks, hardening, cancelamento físico e layout CFG vertical. Ciclo 8m unifica CI local/hospedado. Gates de latência incremental (3s em 10k), distribuição instalável, precisão em corpus representativo e auditoria final permanecem abertos. GitHub Actions bloqueado por cobrança.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.

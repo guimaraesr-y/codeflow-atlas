@@ -104,3 +104,30 @@ test("entry catalog filters and pages deterministically; integration mode isolat
   assert.equal(q.path("entry-a","entry-b",{mode:"integrations"}).status,"found");
   assert.equal(q.neighbors(["entry-a"],{mode:"dependencies"}).edges.length,0);
 });
+
+test("precomputed search ranking and pagination match independent reference across broad and Unicode queries",()=>{
+  const g=graph(),base=g.symbols[0]!;
+  for(let i=0;i<217;i++){
+    const name=["save","SAVE","saver","preSave","other","ＳＡＶＥ"][i%6]!;
+    g.symbols.push({...base,id:"extra-"+i,name,qualifiedName:(i%2?"save.":"other.")+name+"."+i,fileId:i%3?"f1":"f2"});
+  }
+  const normalize=(s:string)=>s.normalize("NFKC").toLowerCase();
+  const cmp=(a:string,b:string)=>a<b?-1:a>b?1:0;
+  const q=new GraphQuery(g);
+  for(const raw of ["save","ＳＡＶＥ","src save","other","f1","a.ts","none"]){
+    const term=normalize(raw),tokens=term.split(/\s+/);
+    const expected=g.symbols.flatMap(symbol=>{
+      const source=g.sources.find(s=>s.fileId===symbol.fileId)!;
+      const name=normalize(symbol.name),qualified=normalize(symbol.qualifiedName),path=normalize(source.relativePath);
+      if(!tokens.every(t=>name.includes(t)||qualified.includes(t)||path.includes(t)))return [];
+      const score=name===term?0:qualified===term?1:name.startsWith(term)?2:name.includes(term)?3:qualified.includes(term)?4:5;
+      return [{symbol,source,score}];
+    }).sort((a,b)=>a.score-b.score||cmp(a.symbol.qualifiedName,b.symbol.qualifiedName)||cmp(a.symbol.id,b.symbol.id));
+    const actual:typeof expected=[];let cursor:string|undefined;
+    do{
+      const page=q.search(raw,{limit:7,...(cursor?{cursor}:{})});
+      assert.equal(page.total,expected.length);actual.push(...page.items);cursor=page.cursor??undefined;
+    }while(cursor);
+    assert.deepEqual(actual,expected);
+  }
+});

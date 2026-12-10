@@ -57,6 +57,24 @@ export const Snapshot = z.strictObject({
     partial: z.int().nonnegative(), failed: z.int().nonnegative(), skipped: z.int().nonnegative() })
     .refine(c => c.parsed + c.partial + c.failed + c.skipped === c.eligible, "Coverage totals must match"),
 });
+const viewMode=z.enum(["calls","dependencies","integrations"]);
+export const PortableView=z.strictObject({schemaVersion:z.literal(1),name:z.string().trim().min(1).max(120),snapshotId:id,root:id.nullable(),
+  mode:viewMode,direction:z.enum(["out","in","both"]),depth:z.number().int().min(1).max(6),
+  filter:z.strictObject({resolutions:z.array(Resolution).max(5).optional(),languages:z.array(Language).max(3).optional(),pathPrefix:relativePath.optional(),includeTests:z.boolean().optional(),includeBoundaries:z.boolean().optional()}),
+  fileGraph:z.boolean(),fileMode:viewMode,pathPair:z.strictObject({from:id,to:id}).nullable(),pathDepth:z.number().int().min(1).max(100),
+  cfgOwnerId:id.nullable(),groupMode:z.enum(["none","file","directory"])}).refine(v=>Number(v.fileGraph)+Number(!!v.pathPair)+Number(!!v.cfgOwnerId)<=1&&(v.fileGraph||v.root!==null),"Invalid view mode");
+export type PortableView=z.infer<typeof PortableView>;
+export const IndexPhase=z.enum(["discovery","typescript","python","integrations","validation"]);
+export type IndexPhase=z.infer<typeof IndexPhase>;
+export const IndexProgress=z.strictObject({phase:IndexPhase,files:z.number().int().min(0).max(50000).optional()});
+export type IndexProgress=z.infer<typeof IndexProgress>;
+// Trusted local worker staging envelope; facts are validated by core on cache reads.
+export const IndexPartition=z.strictObject({language:z.enum(["ts","python"]),key:z.string().regex(/^[0-9a-f]{64}$/),facts:z.unknown()});
+export type IndexPartition=z.infer<typeof IndexPartition>;
+export const WorkspacePreferences=z.strictObject({theme:z.enum(["dark","light"]),defaultDepth:z.number().int().min(1).max(6)});
+export type WorkspacePreferences=z.infer<typeof WorkspacePreferences>;
+export const defaultPreferences:WorkspacePreferences={theme:"dark",defaultDepth:2};
+export type StoredView={id:string;createdAt:string;view:PortableView};
 export const SavedView = z.strictObject({
   id, snapshotId: id, roots: z.array(id).min(1), mode: z.enum(["calls","impact","path","control","dependencies","integrations"]),
   filters: attrs, depth: z.int().min(0).max(100), selection: id.nullable(),

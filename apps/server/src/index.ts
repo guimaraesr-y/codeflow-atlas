@@ -3,7 +3,7 @@ import {randomBytes,timingSafeEqual} from "node:crypto";
 import {readFileSync,readdirSync,lstatSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {join} from "node:path";
-import {Graph,EdgeKind,Resolution,type Source} from "@codeflow/contracts";
+import {Graph,EdgeKind,Resolution,PortableView,WorkspacePreferences,IndexProgress,type IndexPartition,type StoredView,type Source} from "@codeflow/contracts";
 import {GraphQuery,QueryError} from "@codeflow/query";
 import {z} from "zod";
 
@@ -46,7 +46,7 @@ function webBundle(){
     return assets;
   }catch{return new Map<string,{type:string;data:Buffer}>();}
 }
-export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string}){
+function graphState(graphInput:Graph){
   const graph=Graph.parse(graphInput),query=new GraphQuery(graph);
   const symbols=new Map(graph.symbols.map(s=>[s.id,s])),sources=new Map(graph.sources.map(s=>[s.fileId,s]));
   const cmp=(a:string,b:string)=>a<b?-1:a>b?1:0;
@@ -54,6 +54,19 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
   for(const s of graph.symbols){const list=fileSymbols.get(s.fileId)??[];list.push(s);fileSymbols.set(s.fileId,list);}
   for(const list of fileSymbols.values())list.sort((a,b)=>a.span.start.line-b.span.start.line||a.span.start.column-b.span.start.column||cmp(a.id,b.id));
   const files=[...graph.sources].sort((a,b)=>cmp(a.relativePath,b.relativePath)).map(source=>({source,symbolCount:fileSymbols.get(source.fileId)?.length??0}));
+  return {graph,query,symbols,sources,fileSymbols,files};
+}
+type JobStatus="running"|"cancelling"|"cancelled"|"completed"|"failed";
+type DiagnosticItem=Graph["diagnostics"][number]&{relativePath?:string};
+function describeDiagnostic(d:Graph["diagnostics"][number],sources:Map<string,Source>):DiagnosticItem{
+  const relativePath=d.fileId?sources.get(d.fileId)?.relativePath:undefined;
+  return {...d,message:d.message.slice(0,1000),...(relativePath?{relativePath}:{})};
+}
+type Job={progress?:IndexProgress;failure?:{coverage:Graph["snapshot"]["coverage"];total:number;items:DiagnosticItem[]};id:string;status:JobStatus;startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
+export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:(progress:(event:IndexProgress)=>void,signal:AbortSignal)=>Promise<Graph|{graph:Graph;parts?:IndexPartition[]}>;publishReindex?:(graph:Graph,parts?:IndexPartition[])=>Graph;preferences?:{read:()=>WorkspacePreferences;save:(prefs:WorkspacePreferences)=>WorkspacePreferences};views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
+  let {graph,query,symbols,sources,fileSymbols,files}=graphState(graphInput);
+  let job:Job|null=null,closing=false,jobAbort:AbortController|null=null,jobDone:Promise<void>|null=null;
+  const active=()=>job?.status==="running"||job?.status==="cancelling";
   const paginate=<T>(items:T[],offset=0,limit=50)=>{
     const end=Math.min(items.length,offset+limit);
     return {snapshotId:query.snapshotId,total:items.length,items:items.slice(offset,end),nextOffset:end<items.length?end:null};
@@ -99,7 +112,59 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     consumed=true;
     return reply.header("Set-Cookie","atlas_session="+session+"; HttpOnly; SameSite=Strict; Path=/").send({ok:true});
   });
-  app.get("/v1/workspaces/current",async()=>({name:options.workspaceName,snapshot:graph.snapshot,counts:{symbols:graph.symbols.length,edges:graph.edges.length,entries:graph.symbols.filter(s=>s.kind==="entry").length}}));
+  app.get("/v1/workspaces/current",async()=>({name:options.workspaceName,snapshot:graph.snapshot,capabilities:{reindex:!!options.reindex,savedViews:!!options.views,preferences:!!options.preferences},counts:{symbols:graph.symbols.length,edges:graph.edges.length,entries:graph.symbols.filter(s=>s.kind==="entry").length}}));
+  app.get("/v1/preferences",async()=>{
+    if(!options.preferences)throw new ApiError(503,"PREFERENCES_UNAVAILABLE","Preferences require --cache");
+    return options.preferences.read();
+  });
+  app.post("/v1/preferences",async req=>{
+    if(!options.preferences)throw new ApiError(503,"PREFERENCES_UNAVAILABLE","Preferences require --cache");
+    return options.preferences.save(exact(WorkspacePreferences,req.body));
+  });
+  app.get("/v1/jobs/current",async()=>({job:job?{...job}:null}));
+  app.post("/v1/jobs/reindex",async(req,reply)=>{
+    const body=exact(z.strictObject({snapshotId:id}),req.body);snapshot(body.snapshotId);
+    if(!options.reindex||closing)throw new ApiError(503,"REINDEX_UNAVAILABLE","Reindex unavailable");
+    if(active())throw new ApiError(409,"JOB_ACTIVE","An indexing job is already active");
+    const current:Job={id:token(),status:"running",startedAt:new Date().toISOString(),snapshotId:query.snapshotId};
+    job=current;
+    const abort=new AbortController();jobAbort=abort;
+    const phases=["discovery","typescript","python","integrations","validation"] as const;
+    jobDone=Promise.resolve().then(()=>options.reindex!(event=>{
+      const parsed=IndexProgress.safeParse(event);
+      if(!parsed.success||current.status!=="running"||closing)return;
+      if(current.progress&&phases.indexOf(parsed.data.phase)<phases.indexOf(current.progress.phase))return;
+      current.progress=parsed.data;
+    },abort.signal)).then(next=>{
+      if(current.status==="cancelling"||closing){current.status="cancelled";return;}
+      const candidate=graphState("graph" in next?next.graph:next);
+      if(candidate.graph.snapshot.status!=="complete"){
+        current.failure={coverage:candidate.graph.snapshot.coverage,total:candidate.graph.diagnostics.length,
+          items:candidate.graph.diagnostics.slice(0,50).map(d=>describeDiagnostic(d,candidate.sources))};
+        throw new Error("Partial snapshot");
+      }
+      // Persist only after the cancellation/complete guards. If SQLite fails, keep the old in-memory generation.
+      if(options.publishReindex){
+        const canonical=options.publishReindex(candidate.graph,"graph" in next?next.parts:undefined);
+        candidate.graph.snapshot.createdAt=canonical.snapshot.createdAt;
+      }
+      // Publish a fully validated generation atomically, with no await between assignments.
+      ({graph,query,symbols,sources,fileSymbols,files}=candidate);
+      current.resultSnapshotId=query.snapshotId;current.status="completed";
+    }).catch(()=>{
+      if(current.status==="cancelling"||closing)current.status="cancelled";
+      else{current.status="failed";current.error="Indexing failed or returned a partial snapshot; previous snapshot retained.";}
+    }).finally(()=>{current.finishedAt=new Date().toISOString();});
+    return reply.code(202).send({job:{...current}});
+  });
+  app.post("/v1/jobs/:jobId/cancel",async(req,reply)=>{
+    const {jobId}=exact(z.strictObject({jobId:id}),req.params);
+    exact(z.strictObject({}),req.body);
+    if(!job||job.id!==jobId)throw new ApiError(404,"NOT_FOUND","Unknown job");
+    if(job.status==="running"){job.status="cancelling";jobAbort?.abort();}
+    else if(job.status!=="cancelling")throw new ApiError(409,"JOB_FINISHED","Job already finished");
+    return reply.code(202).send({job:{...job}});
+  });
   app.get("/v1/files",async req=>{
     const q=exact(page,req.query);snapshot(q.snapshotId);
     return paginate(files,q.offset,q.limit);
@@ -117,6 +182,45 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     const {snapshotId,language:lang,...opts}=exact(entries,req.query);snapshot(snapshotId);
     return query.entries({...opts,...(lang?{filter:{languages:[lang]}}:{})} as Parameters<GraphQuery["entries"]>[0]);
   });
+  const validateView=(view:PortableView)=>{
+    snapshot(view.snapshotId);
+    if(Number(view.fileGraph)+Number(!!view.pathPair)+Number(!!view.cfgOwnerId)>1||(!view.fileGraph&&!view.root))
+      throw new ApiError(400,"INVALID_VIEW","Invalid view mode");
+    const lookup=(key:string)=>{
+      const symbol=symbols.get(key);if(!symbol)throw new ApiError(409,"STALE_VIEW","Saved symbol is unavailable");
+      const source=sources.get(symbol.fileId);if(!source)throw new ApiError(409,"STALE_VIEW","Saved source is unavailable");
+      return {symbol,source};
+    };
+    if(view.root)lookup(view.root);
+    const endpoint=(key:string)=>{const {symbol,source}=lookup(key);return {id:key,label:symbol.qualifiedName,path:source.relativePath};};
+    const pathPair=view.pathPair?{from:endpoint(view.pathPair.from),to:endpoint(view.pathPair.to)}:null;
+    const cfgOwner=view.cfgOwnerId?lookup(view.cfgOwnerId):null;
+    // Re-run bounded query validation; never trust names, edges or source text from a file.
+    const opts={mode:view.mode,filter:view.filter} as Parameters<GraphQuery["neighbors"]>[1];
+    if(view.fileGraph)query.fileGraph({mode:view.fileMode,filter:view.filter} as Parameters<GraphQuery["fileGraph"]>[0]);
+    else if(pathPair)query.path(pathPair.from.id,pathPair.to.id,{...opts,maxDepth:view.pathDepth});
+    else if(cfgOwner)query.cfg(cfgOwner.symbol.id);
+    else query.neighbors([view.root!],{...opts,direction:view.direction,depth:view.depth});
+    return {name:view.name,groupMode:view.groupMode,recipe:{snapshotId:view.snapshotId,root:view.root,mode:view.mode,direction:view.direction,
+      depth:view.depth,filter:view.filter,fileGraph:view.fileGraph,fileMode:view.fileMode,pathPair,pathDepth:view.pathDepth,cfgOwner}};
+  };
+  app.post("/v1/views/validate",async req=>validateView(exact(PortableView,req.body)));
+  app.get("/v1/views",async()=>{
+    if(!options.views)throw new ApiError(503,"VIEWS_UNAVAILABLE","Open with --cache to persist saved views");
+    return {items:options.views.list()};
+  });
+  app.post("/v1/views/save",async(req,reply)=>{
+    if(!options.views)throw new ApiError(503,"VIEWS_UNAVAILABLE","Open with --cache to persist saved views");
+    const view=exact(PortableView,req.body);validateView(view);
+    return reply.code(201).send({item:options.views.save(view)});
+  });
+  app.post("/v1/views/:viewId/delete",async req=>{
+    if(!options.views)throw new ApiError(503,"VIEWS_UNAVAILABLE","Open with --cache to persist saved views");
+    exact(z.strictObject({}),req.body);
+    const {viewId}=exact(z.strictObject({viewId:z.uuid()}),req.params);
+    if(!options.views.delete(viewId))throw new ApiError(404,"NOT_FOUND","Unknown saved view");
+    return {ok:true};
+  });
   app.post("/v1/graph/query",async req=>{
     const body=exact(graphRequest,req.body);snapshot(body.snapshotId);
     if(body.operation==="neighbors"){const {operation,snapshotId,roots,...opts}=body;void operation;void snapshotId;return query.neighbors(roots,opts as Parameters<GraphQuery["neighbors"]>[1]);}
@@ -125,7 +229,8 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
   });
   app.get("/v1/snapshots/:id/diagnostics",async req=>{
     snapshot(exact(z.strictObject({id}),req.params).id);
-    return query.diagnostics(exact(diag,req.query) as Parameters<GraphQuery["diagnostics"]>[0]);
+    const result=query.diagnostics(exact(diag,req.query) as Parameters<GraphQuery["diagnostics"]>[0]);
+    return {...result,items:result.items.map(d=>describeDiagnostic(d,sources))};
   });
   app.get("/v1/symbols/:id",async req=>{
     const params=exact(z.strictObject({id}),req.params),q=exact(z.strictObject({snapshotId:id}),req.query);snapshot(q.snapshotId);
@@ -143,5 +248,5 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     catch{throw new ApiError(409,"STALE_SOURCE","Source changed, unreadable or no longer safe; reindex required");}
   });
   origin=await app.listen({host:"127.0.0.1",port:options.port??0});
-  return {origin,launchUrl:origin+"/#bootstrap="+bootstrap,close:()=>app.close()};
+  return {origin,launchUrl:origin+"/#bootstrap="+bootstrap,close:async()=>{closing=true;if(job?.status==="running"){job.status="cancelling";jobAbort?.abort();}await app.close();await jobDone;}};
 }

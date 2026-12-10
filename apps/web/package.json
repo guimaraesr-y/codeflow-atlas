@@ -6,7 +6,8 @@
   "scripts": {
     "build": "vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "smoke": "node smoke.mjs"
+    "smoke": "node smoke.mjs",
+    "benchmark:layout": "node layout-benchmark.mjs"
   },
   "dependencies": {
     "@codeflow/contracts": "workspace:*",
