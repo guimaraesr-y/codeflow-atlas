@@ -6,3 +6,5 @@ __pycache__/
 .venv/
 .env*
 .codeflow/
+
+apps/launcher/_vendor/

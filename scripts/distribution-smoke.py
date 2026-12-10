@@ -9,6 +9,7 @@ import time
 import re
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import urllib.request
 import zipfile
@@ -64,6 +65,8 @@ def main(archive):
         assert any(s["language"] == "python" for s in graph["sources"])
         for filename in ("Atlas.pyw","apps/launcher/launcher.py","apps/launcher/Atlas.pyw"):
             compile((app/filename).read_bytes(),filename,"exec")
+        # Import the installed local GUI dependency and validate the launcher.
+        run([sys.executable,"-c","import sys; sys.path.insert(0, 'apps/launcher'); import launcher; assert launcher.ctk.__version__ == '5.2.2'"], app, env)
         child = subprocess.Popen(["node", str(app / "apps/cli/dist/main.js"), "desktop-host",
                                   str(workspace), "--cache", str(cache)],
                                  cwd=base, env=env, text=True,
