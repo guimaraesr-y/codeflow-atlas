@@ -1,4 +1,4 @@
-import {Graph,type Diagnostic,type IndexProgress} from "@codeflow/contracts";
+import {Graph,type Diagnostic,type IndexProgress,type IndexPartition} from "@codeflow/contracts";
 import type {Facts} from "@codeflow/analyzer-ts";
 import {runStaticWorker,runPythonWorker,WorkerFailure} from "./worker-runner.js";
 import {discover,sha,type Limits,type InputFile,type Discovery} from "./discovery.js";
@@ -9,10 +9,12 @@ export {findPython} from "./python-runtime.js";
 
 const version="index-0.8";
 type Partition="ts"|"python";
-export interface SnapshotCache {
+export interface PartitionReader {
   rootKey:string;
   readPartition(language:Partition,key:string):unknown;
-  publish(graph:Graph,parts:{language:Partition;key:string;facts:unknown}[]):Graph;
+}
+export interface SnapshotCache extends PartitionReader {
+  publish(graph:Graph,parts:IndexPartition[]):Graph;
 }
 export interface CacheStats {reused:Partition[];analyzed:Partition[];published:boolean}
 function empty():Facts{return {sources:[],symbols:[],boundaries:[],controls:[],edges:[],diagnostics:[]};}
@@ -41,7 +43,7 @@ function analyze(files:InputFile[],runner:()=>Facts,language:string):Facts{
   }
 }
 const order=(a:string,b:string)=>a<b?-1:a>b?1:0;
-function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:SnapshotCache,full=false,progress?:(event:IndexProgress)=>void){
+function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:PartitionReader,full=false,progress?:(event:IndexProgress)=>void){
   if(cache&&cache.rootKey!==d.rootKey)throw new Error("Cache workspace mismatch");
   const stats:CacheStats={reused:[],analyzed:[],published:false};
   const parts:{language:Partition;key:string;facts:Facts}[]=[];
@@ -86,11 +88,7 @@ function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:SnapshotCache,
   const graph=Graph.parse({snapshot:{id:"snapshot:"+sha([d.rootKey,configHash,manifestHash,version,partial?"partial":"complete",sha(JSON.stringify(graphFacts))].join("\0")),
       schemaVersion:1,analyzerVersion:version,configHash,manifestHash,dirty:true,
       createdAt:new Date().toISOString(),status:partial?"partial":"complete",coverage},...graphFacts});
-  if(cache&&graph.snapshot.status==="complete"){
-    const canonical=cache.publish(graph,parts);stats.published=true;
-    return {graph:canonical,stats};
-  }
-  return {graph,stats};
+  return {graph,stats,parts:graph.snapshot.status==="complete"?parts:[]};
 }
 export function indexWorkspace(path:string,limits:Partial<Limits>={},progress?:(event:IndexProgress)=>void):Graph{
   progress?.({phase:"discovery"});
@@ -98,5 +96,14 @@ export function indexWorkspace(path:string,limits:Partial<Limits>={},progress?:(
 }
 export function indexWithCache(path:string,cache:SnapshotCache,options:{full?:boolean;limits?:Partial<Limits>}={}){
   const limits=options.limits??{};
-  return indexDiscovery(discover(path,limits),limits,cache,options.full??false);
+  const {graph,stats,parts}=indexDiscovery(discover(path,limits),limits,cache,options.full??false);
+  if(graph.snapshot.status==="complete"){
+    const canonical=cache.publish(graph,parts);stats.published=true;return {graph:canonical,stats};
+  }
+  return {graph,stats};
+}
+// Preparation is read-only: the caller owns the final transactional publication.
+export function prepareIndexWithCache(path:string,cache:PartitionReader,progress?:(event:IndexProgress)=>void){
+  progress?.({phase:"discovery"});
+  return indexDiscovery(discover(path),{},cache,false,progress);
 }

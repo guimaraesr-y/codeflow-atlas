@@ -24,10 +24,10 @@ async function run(args: string[]): Promise<number> {
       const root=realpathSync(workspace);
       const {loadGraph}=await import("./snapshot.js"),{readIndexedSource}=await import("@codeflow/core"),{startServer}=await import("@codeflow/server");
       const graph=await loadGraph(root,args[3]?{cache:args[3]}:{});
-      const {reindexWorkspace}=await import("./reindex.js");
+      const {reindexWorkspace,prepareReindexWorkspace}=await import("./reindex.js");
         const {persistentViews}=await import("./view-store.js");
         const persistence=args[3]?persistentViews(root,args[3]):undefined;
-        const server=await startServer(graph,{workspaceName:basename(root),readSource:source=>readIndexedSource(root,source),reindex:progress=>reindexWorkspace(root,progress),
+        const server=await startServer(graph,{workspaceName:basename(root),readSource:source=>readIndexedSource(root,source),reindex:progress=>args[3]?prepareReindexWorkspace(root,args[3],progress):reindexWorkspace(root,progress),
           ...(persistence?{views:persistence,publishReindex:persistence.publish,preferences:{read:persistence.readPreferences,save:persistence.savePreferences}}:{})});
       console.log("Local session URL (single-use; keep private): "+server.launchUrl);
       console.log("Press Ctrl+C to close.");

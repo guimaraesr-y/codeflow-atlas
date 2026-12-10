@@ -69,10 +69,13 @@ test("real loopback API: one-time bootstrap, host/origin/CSRF guards and bounded
 });
 
 test("reindex jobs publish only complete snapshots, retain old reads and cancel without publication",async t=>{
-  let resolveJob:(g:Graph)=>void=()=>{},rejectJob:()=>void=()=>{};
+  type Prepared={graph:Graph;parts:{language:"ts";key:string;facts:unknown}[]};
+  let resolveJob:(g:Graph|Prepared)=>void=()=>{},rejectJob:()=>void=()=>{};
+  const staged=(graph:Graph):Prepared=>({graph,parts:[{language:"ts",key:"a".repeat(64),facts:{test:true}}]});
+  const committedParts:unknown[]=[];
   const published:string[]=[];
   let failPublish=false;
-  const server=await startServer(graph(),{workspaceName:"fixture",publishReindex:g=>{if(failPublish)throw new Error("disk unavailable");published.push(g.snapshot.id);return g;},reindex:progress=>new Promise<Graph>((resolve,reject)=>{progress({phase:"discovery"});progress({phase:"typescript",files:1});progress({phase:"discovery"});resolveJob=resolve;rejectJob=()=>reject(new Error("failure"));})});
+  const server=await startServer(graph(),{workspaceName:"fixture",publishReindex:(g,parts)=>{if(failPublish)throw new Error("disk unavailable");published.push(g.snapshot.id);committedParts.push(parts);return g;},reindex:progress=>new Promise<Graph|Prepared>((resolve,reject)=>{progress({phase:"discovery"});progress({phase:"typescript",files:1});progress({phase:"discovery"});resolveJob=resolve;rejectJob=()=>reject(new Error("failure"));})});
   t.after(()=>server.close());
   const post=(path:string,body:unknown,cookie?:string)=>fetch(server.origin+path,{method:"POST",headers:{"Content-Type":"application/json","Origin":server.origin,"X-Atlas-CSRF":"1",...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)});
   const session=await post("/v1/session",{token:new URL(server.launchUrl).hash.slice("#bootstrap=".length)});
@@ -99,12 +102,12 @@ test("reindex jobs publish only complete snapshots, retain old reads and cancel 
   assert.equal((await post("/v1/jobs/"+first.id+"/cancel",{},cookie)).status,202);
   assert.equal((await status())?.status,"cancelling");
   assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1"},cookie)).status,409);
-  resolveJob(next("cancelled-result"));await wait("cancelled");assert.equal(await current(),"snap1");
-  await start("snap1");resolveJob(next("snap2"));assert.equal((await wait("completed")).resultSnapshotId,"snap2");
+  resolveJob(staged(next("cancelled-result")));await wait("cancelled");assert.equal(await current(),"snap1");
+  await start("snap1");resolveJob(staged(next("snap2")));assert.equal((await wait("completed")).resultSnapshotId,"snap2");
   assert.equal(await current(),"snap2");assert.equal((await get("/v1/files?snapshotId=snap1")).status,409);
   assert.equal((await post("/v1/jobs/reindex",{snapshotId:"snap1"},cookie)).status,409);
   await start("snap2");const partial=next("partial");partial.snapshot.status="partial";partial.diagnostics.push({severity:"error",code:"SYNTAX",message:"Invalid fixture",recoverable:true,fileId:"f1"});resolveJob(partial);const failed=await wait("failed");assert.equal(failed?.failure?.total,1);assert.equal(failed?.failure?.items[0]?.relativePath,"src/a.ts");assert.equal(await current(),"snap2");
   await start("snap2");rejectJob();await wait("failed");assert.equal(await current(),"snap2");
   failPublish=true;await start("snap2");resolveJob(next("disk-failed"));await wait("failed");assert.equal(await current(),"snap2");
-  assert.deepEqual(published,["snap2"]);
+  assert.deepEqual(published,["snap2"]);assert.deepEqual(committedParts,[staged(next("snap2")).parts]);
 });

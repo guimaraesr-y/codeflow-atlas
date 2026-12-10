@@ -106,3 +106,26 @@ test("reindex worker reads current workspace in an isolated thread",async t=>{
   const b=await reindexWorkspace(root);assert.notEqual(a.snapshot.id,b.snapshot.id);
   assert.ok(b.symbols.some(s=>s.name==="after"));assert.ok(!b.symbols.some(s=>s.name==="before"));
 });
+
+test("cached reindex stages partitions without publication and commits only on explicit acceptance",async t=>{
+  const {realpathSync}=await import("node:fs"),{prepareReindexWorkspace}=await import("./reindex.js");
+  const {GraphStore}=await import("@codeflow/graph-store"),{indexWithCache,indexWorkspace}=await import("@codeflow/core");
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"atlas-stage-"))),cache=realpathSync(mkdtempSync(join(tmpdir(),"atlas-stage-cache-")));
+  t.after(()=>{rmSync(root,{recursive:true,force:true});rmSync(cache,{recursive:true,force:true});});
+  writeFileSync(join(root,"a.ts"),"export function before(){}");writeFileSync(join(root,"b.py"),"def b(): pass");
+  const store=new GraphStore(root,cache);
+  try{
+    const before=indexWithCache(root,store).graph;
+    writeFileSync(join(root,"a.ts"),"export function after(){}");
+    const staged=await prepareReindexWorkspace(root,cache);
+    assert.equal(staged.graph.snapshot.id,indexWorkspace(root).snapshot.id);
+    assert.equal(staged.parts?.length,2);assert.deepEqual(store.latest(),before);
+    store.publish(staged.graph,staged.parts);
+    assert.deepEqual(indexWithCache(root,store).stats.reused,["ts","python"]);
+    assert.equal(store.latest()?.snapshot.id,staged.graph.snapshot.id);
+    writeFileSync(join(root,"a.ts"),"export function broken(");
+    const partial=await prepareReindexWorkspace(root,cache);
+    assert.equal(partial.graph.snapshot.status,"partial");assert.deepEqual(partial.parts,[]);
+    assert.equal(store.latest()?.snapshot.id,staged.graph.snapshot.id);
+  }finally{store.close();}
+});

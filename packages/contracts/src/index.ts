@@ -68,6 +68,9 @@ export const IndexPhase=z.enum(["discovery","typescript","python","integrations"
 export type IndexPhase=z.infer<typeof IndexPhase>;
 export const IndexProgress=z.strictObject({phase:IndexPhase,files:z.number().int().min(0).max(50000).optional()});
 export type IndexProgress=z.infer<typeof IndexProgress>;
+// Trusted local worker staging envelope; facts are validated by core on cache reads.
+export const IndexPartition=z.strictObject({language:z.enum(["ts","python"]),key:z.string().regex(/^[0-9a-f]{64}$/),facts:z.unknown()});
+export type IndexPartition=z.infer<typeof IndexPartition>;
 export const WorkspacePreferences=z.strictObject({theme:z.enum(["dark","light"]),defaultDepth:z.number().int().min(1).max(6)});
 export type WorkspacePreferences=z.infer<typeof WorkspacePreferences>;
 export const defaultPreferences:WorkspacePreferences={theme:"dark",defaultDepth:2};
