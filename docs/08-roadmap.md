@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: PRs #1–18 mergeados; pilha #19–39 com reindexação, persistência, diagnósticos, acessibilidade, benchmarks, hardening, cancelamento físico e layout CFG vertical. Ciclo 8m unifica CI local/hospedado. Gates de latência incremental (3s em 10k), distribuição instalável, precisão em corpus representativo e auditoria final permanecem abertos. GitHub Actions bloqueado por cobrança.
+- Implementação: código dos PRs #1–40 integrado na main (403097b); ciclos 8n–8p: distribuição privada pré-compilada Windows/Linux, reutilização de snapshot exato e auditoria automatizada de acessibilidade. Incremental fino (3s/10k), corpus real, cobertura Q-09, auditoria manual e distribuição standalone permanecem abertos. CI hospedado bloqueado por cobrança; execução local Windows e Debian WSL.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.

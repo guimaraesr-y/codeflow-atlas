@@ -31,3 +31,6 @@ Referência proposta: 4 núcleos lógicos disponíveis, 16 GB RAM, SSD, versões
 Cold: 5 execuções; queries ≥ 100 amostras; separar parse/resolução/persistência/layout. Stress 50k sem garantia de latência. Fanout alto pode exigir fallback documentado. Não mascarar regressões atualizando golden automaticamente.
 
 Estratégia: unit por regra/schema, golden graph, integração CLI→workers→store, property tests de ciclos/paginação, E2E, incremental, fuzz e benchmark reproduzível. Revisar precisão, segurança, UX e distribuição antes do release.
+
+## Baseline Q-09 (8p, H4RYAN Windows, Node 22.23.2)
+pnpm coverage: 83 tests, selected compiled core/query/analyzer-ts JS modules aggregate 94.91% lines, 89.25% branches, 95.12% functions. query/index 96.05% lines / 86.46% branches; analyzer-ts/index 96.47% / 92.65%; core/index 97.04% / 95.40%. ts-worker 75% / 25%, python-runtime 96.55% / 72.73% remain below per-file targets. Native Node coverage of emitted JS, not Python or every UI path; 100% invariants not certified. No exclusions of selected critical runtime modules; test files excluded. Automated accessibility passed five UI states, manual review pending. Full Q-09 remains open.
