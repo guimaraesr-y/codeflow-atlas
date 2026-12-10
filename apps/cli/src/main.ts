@@ -15,6 +15,12 @@ async function run(args: string[]): Promise<number> {
     console.log(args[1] === "--json" ? JSON.stringify(result) : Object.entries(result).map(([k,v]) => k + ": " + String(v)).join("\n"));
     return status === "ok" ? 0 : 4;
   }
+  if(args[0]==="desktop-host"){
+    const workspace=args[1];
+    if(!workspace||workspace.startsWith("--")||(args.length!==2&&(args.length!==4||args[2]!=="--cache"||!args[3]||args[3].startsWith("--"))))return 2;
+    const {launchDesktop}=await import("./launcher.js");
+    return launchDesktop(workspace,args[3]);
+  }
   if(args[0]==="open"){
     const workspace=args[1];
     if(!workspace||workspace.startsWith("--")||(args.length!==2&&(args.length!==4||args[2]!=="--cache"||!args[3]||args[3].startsWith("--")))){console.error("Usage: codeflow open <path> [--cache <directory>]");return 2;}
