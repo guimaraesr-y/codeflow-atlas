@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: código dos PRs #1–40 integrado na main (403097b); ciclos 8n–8p: distribuição privada pré-compilada Windows/Linux, reutilização de snapshot exato e auditoria automatizada de acessibilidade. Incremental fino (3s/10k), corpus real, cobertura Q-09, auditoria manual e distribuição standalone permanecem abertos. CI hospedado bloqueado por cobrança; execução local Windows e Debian WSL.
+- Implementação: código dos PRs #1–43 integrado na main (8a53700); ciclos 8q–8s: launcher desktop, reutilização de snapshot preparado e auditoria inicial Express/Flask. Incremental fino (3s/10k), oracle representativo, Q-09 invariantes, auditoria manual e distribuição standalone ainda abertos. CI hospedado bloqueado por cobrança.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.
