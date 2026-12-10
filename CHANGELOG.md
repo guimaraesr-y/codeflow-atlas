@@ -25,3 +25,5 @@
 - Event contracts, fine-grained dependency invalidation and direct SQL queries remain future work.
 
 - Cycle 8u: CommonJS literal exports/require candidates, virtual relative directory resolution and external provenance; analyzer ts-0.6 / index-0.9, annotated positive/negative sites and pinned Express audit.
+
+- Cycles 8v–8x: conservative CommonJS alias chains, literal object/single-return factory candidates (A-19), pinned source-coordinate semantic oracle and incremental phase/storage profiling; ts-0.8/index-0.11.

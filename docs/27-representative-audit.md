@@ -49,3 +49,21 @@ Mesmo clone fixado, H4RYAN, Windows, Node 22.23.2/Python 3.13.6; uma execução 
 A-18: tabela conservadora de exportações CommonJS a partir de atribuições literais de nível superior (exports.nome, module.exports, module.exports.nome, exports=module.exports=valor, objeto simples); leitura require literal por variável ou destructuring, reexports e ciclos com limite de 8 passos. Rejeita alterações explícitas, atribuições condicionais/computadas/repetidas e escapes diretos de exports, require sombreado, configurações incertas e fontes parciais. Caminhos de diretório relativos com main/index.js apenas no host virtual e com contenção. Import fallback é inferred. Reclassifica chamadas de require de dependência não indexada como external. Nunca executa módulos, instala ou consulta o FS externo. Alias indireto, mixins, exports via variáveis, mutações intermodulares, getters, dispatch de objetos retornados e múltiplos fluxos de runtime ainda não são provados; não alegamos resolução completa. Oracle anotado inclui alvos esperados por linha e negativos; não substitui corpus manual de 200 sites por linguagem.
 
 Bump ts-0.6/index-0.9 invalida snapshots/partições antigos na indexação nova. Histórico explícito continua acessível.
+
+## 8v–8x — Aliases, objetos literais e oracle inicial
+
+A-18 acompanha aliases const de namespace e membros até 8 símbolos, propagando escritas observadas no receptor para suas origens. A-19 considera objetos literais e factories síncronas não geradoras cujo corpo retorna um único objeto literal. Atribuições, escapes diretos por argumento, getters, spreads, chaves computadas e duplicadas bloqueiam candidatos de objetos. Alias indireto por atribuições arbitrárias, mutações via this, prototypes, mixins, escape intermodular e dispatch dinâmico não são completamente modelados. Todos os novos destinos continuam inferred. Versão ts-0.8/index-0.11.
+
+Os dois repositórios fixados mantiveram contagens de chamadas do 8u: Express 303 resolved, 712 inferred, 1531 external, 8581 unresolved; Flask 270 resolved, 657 inferred, 579 external, 2418 unresolved. 142/142 e 83/83 fontes, 4.800 ms e 3.026 ms em execução única Windows. Novas regras cobrem padrões de fixtures, não resolveram o mixin real do Express.
+
+Oracle inicial: benchmarks/semantic-sites.json registra arquivo/linha/expressão e declaração alvo manualmente anotados a partir do checkout fixado; benchmarks/semantic-oracle.mjs compara evidências por coordenadas, desambiguando a chamada interna encadeada por seu fim. Para reproduzir:
+
+    node benchmarks/semantic-oracle.mjs express EXPRESS_PATH
+    node benchmarks/semantic-oracle.mjs flask FLASK_PATH
+
+| Amostra | Internos corretos | Errados/ambíguos | Sem destino | Externos corretos |
+|---|---:|---:|---:|---:|
+| Express | 11 | 0 | 1 | 1 |
+| Flask | 4 | 0 | 1 | 2 |
+
+Recall observado: 11/12 (91,7%) e 4/5 (80%). Precisão observada 100% entre os destinos internos emitidos nessa amostra de conveniência, não estimativa estatística do corpus inteiro. Faltas específicas: new View em lib/application.js:552 e stream_with_context(gen) em src/flask/helpers.py:110. 20 sites totais, sem TS representativo, longe dos 200 por linguagem; não certifica Q-02. Externos são classificados por proveniência, não por implementação. O oracle reporta faltas e sai com 4 para destinos internos errados/ambíguos ou externos erradamente internos. Checkouts permanecem limpos. Não instalar/executar código alvo.

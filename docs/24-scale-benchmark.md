@@ -21,3 +21,11 @@ Run python benchmarks/memory.py 10000 --runs 5 after build. Independent node dri
 
 ## 8o: exact snapshot reuse
 10k single run, H4RYAN Windows: cold 18895.60ms, first cache 21097.35ms, warm 5393.74ms (prior baseline 10431.42ms), one TS edit 12023.26ms, full 18339.46ms, snapshot equivalent. Fresh secure discovery alone 4579ms in cold run; 3s incremental gate not met. Snapshot fast path only for unchanged input, not changed partitions or browser reindex. Driver peak 1646.82MiB during cache benchmark; not aggregate RSS.
+
+## 8x — perfil incremental por fase e operação SQLite
+
+Novo callback opcional de progresso para indexWithCache; wrapper de benchmark mede operações sem modificar o contrato de segurança, persistência ou invalidação. Executar node benchmarks/scale.mjs 10000 1 --cache.
+
+H4RYAN, Windows, Node 22.23.2, Python 3.13.6; uma execução. 994.000 LOC, 10.000/10.000 parsed, 20k símbolos, 68k edges, 50k controls, zero diagnósticos. Cold 20.529,80 ms, primeira publicação 22.545,89 ms; unchanged 6.168,22 ms (discovery/fingerprint 4.547 ms, readIndex 1.608,71 ms, sem escrita). Uma edição TS: 14.046,50 ms; full após edição 21.534,58 ms; snapshots equivalentes. Python reutilizado. Driver peak durante sequência inteira 1.399,12 MiB, não agregado.
+
+Edição: discovery/fingerprint 4.321 ms; partição TS 5.117 ms; leitura/verificação Python 731 ms (294,45 ms leitura/decodificação SQLite); integração/sort 113 ms; validação e montagem 1.620 ms; publicação 2.144,24 ms. Tempos de fase aproximados por diferenças dos eventos; operações SQLite dentro das fases, não somar duas vezes. Comparação com 8o: warm 5.393,74 -> 6.168,22 ms e edit 12.023,26 -> 14.046,50 ms; sondagens únicas com versões distintas, não prova de regressão causal. Ainda longe do gate 3s. Próxima hipótese: particionar grafo de dependências com invalidação conservadora; reduzir trabalho de descoberta e serialização só se preservar equivalência e contenção. Sem confiar apenas em mtime, sem desativar hash/verificações. Nenhum claim de otimização incremental neste PR.
