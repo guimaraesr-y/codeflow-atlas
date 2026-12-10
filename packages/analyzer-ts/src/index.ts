@@ -11,7 +11,7 @@ export interface AnalyzerInput { source: Source; text?: string }
 export interface Facts { sources: Source[]; symbols: SymbolNode[]; boundaries: Graph["boundaries"]; controls:Graph["controls"]; edges: Edge[]; diagnostics: Diagnostic[] }
 const digest=(s:string)=>createHash("sha256").update(s).digest("hex");
 const virtual=(p:string)=>"/workspace/"+p;
-const version="ts-0.6";
+const version="ts-0.7";
 type Executable=ts.FunctionDeclaration|ts.FunctionExpression|ts.ArrowFunction|ts.MethodDeclaration|ts.ConstructorDeclaration|ts.GetAccessorDeclaration|ts.SetAccessorDeclaration;
 function executable(n:ts.Node):n is Executable {
   return ts.isFunctionDeclaration(n)||ts.isFunctionExpression(n)||ts.isArrowFunction(n)||ts.isMethodDeclaration(n)||ts.isConstructorDeclaration(n)||ts.isGetAccessorDeclaration(n)||ts.isSetAccessorDeclaration(n);

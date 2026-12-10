@@ -339,3 +339,36 @@ test("CommonJS oracle: object exports, repeated sites, reexport cycles and escap
     [8,"unresolved",null],[9,"unresolved",null],[10,"unresolved",null],[11,"unresolved",null]
   ]);
 });
+
+test("CommonJS const aliases preserve provenance through local namespace and member chains",()=>{
+  const g=analyzeTypeScript([
+    src("repo.cjs","function save(){}; exports.save=save;","javascript"),
+    src("caller.cjs",[
+      "const repo=require('./repo.cjs');",
+      "const db=repo; const again=db; const save=again.save; const fn=save;",
+      "function run(){ again.save(); fn(); }",
+      "const fs=require('node:fs'); const file=fs; const read=file.readFileSync;",
+      "function ext(){read('x');}"
+    ].join("\n"),"javascript")
+  ]);
+  const run=g.symbols.find(s=>s.name==="run")!,ext=g.symbols.find(s=>s.name==="ext")!;
+  const target=g.symbols.find(s=>s.name==="save")!;
+  assert.equal(g.edges.filter(e=>e.fromId===run.id&&e.toId===target.id&&e.kind==="calls"&&e.resolution==="inferred").length,2);
+  assert.equal(g.edges.filter(e=>e.fromId===ext.id&&e.kind==="calls"&&e.resolution==="external").length,1);
+});
+test("CommonJS aliases do not recover stale exports through direct or indirect writes",()=>{
+  const g=analyzeTypeScript([
+    src("repo.cjs","function save(){}; exports.save=save;","javascript"),
+    src("caller.cjs",[
+      "const repo=require('./repo.cjs'); const alias=repo; const second=alias;",
+      "second.save=other;",
+      "const fn=alias.save;",
+      "function run(){ repo.save(); alias.save(); second.save(); fn(); }",
+      "let changed=require('./repo.cjs'); const old=changed; changed=other;",
+      "function run2(){old.save();}"
+    ].join("\n"),"javascript")
+  ]);
+  const target=g.symbols.find(s=>s.name==="save")!;
+  const owners=new Set(g.symbols.filter(s=>s.name==="run"||s.name==="run2").map(s=>s.id));
+  assert.equal(g.edges.filter(e=>owners.has(e.fromId)&&e.toId===target.id&&e.kind==="calls").length,0);
+});

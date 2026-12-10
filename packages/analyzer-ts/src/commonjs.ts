@@ -68,6 +68,28 @@ export function commonJSCandidates(ctx:Context){
     }
     visit(sf);
   }
+  // TS can add synthetic declarations to a namespace that receives a write.
+  // Recover its lexical initializer for provenance, but block the candidate
+  // if the binding has any additional declaration.
+  const lexical=(symbol:ts.Symbol)=>symbol.declarations?.filter(d=>ts.isVariableDeclaration(d)||ts.isBindingElement(d))??[];
+  const aliasParents=new Map<ts.Symbol,ts.Symbol>();
+  for(const sf of ctx.files){
+    function visit(n:ts.Node){
+      if(ts.isVariableDeclaration(n)&&ts.isIdentifier(n.name)&&n.initializer&&ts.isIdentifier(n.initializer)){
+        const local=checker.getSymbolAtLocation(n.name),origin=checker.getSymbolAtLocation(n.initializer);
+        if(local&&origin&&lexical(local).length===1)aliasParents.set(local,origin);
+      }
+      ts.forEachChild(n,visit);
+    }
+    visit(sf);
+  }
+  // A write through an alias may change the original namespace. Propagate to
+  // its ancestors, regardless of const/let, before considering candidates.
+  const queue=[...propertyWrites];
+  for(let i=0;i<queue.length;i++){
+    const parent=aliasParents.get(queue[i]!);
+    if(parent&&!propertyWrites.has(parent)){propertyWrites.add(parent);queue.push(parent);}
+  }
   for(const sf of ctx.files){
     if(!ctx.commonJS(sf.fileName)||sf.isDeclarationFile||ctx.dynamicFiles.has(sf.fileName)||unsafeRequire.has(sf.fileName))continue;
     const shape:Shape={members:new Map(),invalid:false};
@@ -121,18 +143,26 @@ export function commonJSCandidates(ctx:Context){
     validate(sf);
     if(!shape.invalid&&(shape.value||shape.members.size))shapes.set(sf.fileName,shape);
   }
-  function binding(n:ts.Expression):Ref|undefined{
+  function binding(n:ts.Expression,seen=new Set<ts.Symbol>()):Ref|undefined{
     const direct=requireRef(n);if(direct)return direct;
     const prop=ts.isPropertyAccessExpression(n)?n:undefined;
     const base=prop?prop.expression:n;
     if(!ts.isIdentifier(base))return;
     const symbol=checker.getSymbolAtLocation(base);
-    if(!symbol||symbol.declarations?.length!==1)return;
-    const blocked=mutated.has(symbol)||propertyWrites.has(symbol);
-    const d=symbol.declarations[0]!;
+    if(!symbol||seen.has(symbol)||seen.size>=8)return;
+    const declarations=lexical(symbol);
+    if(declarations.length!==1)return;
+    seen.add(symbol);
+    const blocked=mutated.has(symbol)||propertyWrites.has(symbol)||symbol.declarations?.length!==1;
+    const d=declarations[0]!;
     if(ts.isVariableDeclaration(d)&&d.initializer&&ts.isIdentifier(d.name)){
-      const ref=requireRef(d.initializer);
-      if(ref&&(!prop||ref.member===undefined))return {...ref,blocked:blocked||ref.blocked===true,...(prop?{member:prop.name.text}:{})};
+      const direct=requireRef(d.initializer);
+      const indirect=!direct&&(ts.isIdentifier(d.initializer)||ts.isPropertyAccessExpression(d.initializer))?
+        binding(d.initializer,seen):undefined;
+      const ref=direct??indirect;
+      if(ref&&(!prop||ref.member===undefined))return {...ref,
+        blocked:blocked||ref.blocked===true||(!direct&&!(d.parent.flags&ts.NodeFlags.Const)),
+        ...(prop?{member:prop.name.text}:{})};
     }
     if(!prop&&ts.isBindingElement(d)&&!d.dotDotDotToken&&!d.initializer&&ts.isObjectBindingPattern(d.parent)&&ts.isVariableDeclaration(d.parent.parent)){
       const declaration=d.parent.parent;
