@@ -63,7 +63,7 @@ function describeDiagnostic(d:Graph["diagnostics"][number],sources:Map<string,So
   return {...d,message:d.message.slice(0,1000),...(relativePath?{relativePath}:{})};
 }
 type Job={progress?:IndexProgress;failure?:{coverage:Graph["snapshot"]["coverage"];total:number;items:DiagnosticItem[]};id:string;status:JobStatus;startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
-export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:(progress:(event:IndexProgress)=>void,signal:AbortSignal)=>Promise<Graph|{graph:Graph;parts?:IndexPartition[]}>;publishReindex?:(graph:Graph,parts?:IndexPartition[])=>Graph;preferences?:{read:()=>WorkspacePreferences;save:(prefs:WorkspacePreferences)=>WorkspacePreferences};views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
+export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:(progress:(event:IndexProgress)=>void,signal:AbortSignal)=>Promise<Graph|{graph:Graph;parts?:IndexPartition[];fingerprint?:string}>;publishReindex?:(graph:Graph,parts?:IndexPartition[],fingerprint?:string)=>Graph;preferences?:{read:()=>WorkspacePreferences;save:(prefs:WorkspacePreferences)=>WorkspacePreferences};views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
   let {graph,query,symbols,sources,fileSymbols,files}=graphState(graphInput);
   let job:Job|null=null,closing=false,jobAbort:AbortController|null=null,jobDone:Promise<void>|null=null;
   const active=()=>job?.status==="running"||job?.status==="cancelling";
@@ -145,7 +145,7 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
       }
       // Persist only after the cancellation/complete guards. If SQLite fails, keep the old in-memory generation.
       if(options.publishReindex){
-        const canonical=options.publishReindex(candidate.graph,"graph" in next?next.parts:undefined);
+        const canonical=options.publishReindex(candidate.graph,"graph" in next?next.parts:undefined,"graph" in next?next.fingerprint:undefined);
         candidate.graph.snapshot.createdAt=canonical.snapshot.createdAt;
       }
       // Publish a fully validated generation atomically, with no await between assignments.

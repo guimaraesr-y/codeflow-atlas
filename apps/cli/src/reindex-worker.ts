@@ -12,7 +12,7 @@ process.once("message",(message:unknown)=>{
     let result;
     if(typeof cache==="string"){
       const store=new GraphStore(root,cache,{readOnly:true});
-      try{const prepared=prepareIndexWithCache(root,store,progress);result={graph:prepared.graph,parts:prepared.parts};}
+      try{const prepared=prepareIndexWithCache(root,store,progress);result={graph:prepared.graph,parts:prepared.stats.snapshotReused?undefined:prepared.parts,fingerprint:prepared.fingerprint};}
       finally{store.close();}
     }else result={graph:indexWorkspace(root,{},progress)};
     if(!lstatSync(root).isDirectory()||lstatSync(root).isSymbolicLink()||realpathSync(root)!==root)throw new Error("Workspace changed");

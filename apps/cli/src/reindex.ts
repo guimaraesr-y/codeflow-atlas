@@ -3,7 +3,7 @@ import {fileURLToPath} from "node:url";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {Graph,IndexProgress,IndexPartition} from "@codeflow/contracts";
-type Prepared={graph:Graph;parts?:IndexPartition[]};
+type Prepared={graph:Graph;parts?:IndexPartition[];fingerprint?:string};
 export async function reindexWorkspace(root:string,progress?:(event:IndexProgress)=>void,signal?:AbortSignal):Promise<Graph>{
   return (await run(root,undefined,progress,signal)).graph;
 }
@@ -56,10 +56,17 @@ function run(root:string,cache:string|undefined,progress?:(event:IndexProgress)=
           if(!value||typeof value!=="object"||!("graph" in value))throw new Error("Invalid result");
           const graph=Graph.parse(value.graph);
           if(cache!==undefined){
-            if(!("parts" in value)||!Array.isArray(value.parts)||value.parts.length>2)throw new Error("Invalid partitions");
+            const fingerprint="fingerprint" in value?value.fingerprint:undefined;
+            if(fingerprint!==undefined&&(typeof fingerprint!=="string"||!/^[0-9a-f]{64}$/.test(fingerprint)))throw new Error("Invalid fingerprint");
+            if(!("parts" in value))throw new Error("Missing partitions");
+            if(value.parts===undefined){
+              if(!fingerprint||graph.snapshot.status!=="complete")throw new Error("Invalid cached snapshot result");
+              resolve({graph,fingerprint});return;
+            }
+            if(!Array.isArray(value.parts)||value.parts.length>2)throw new Error("Invalid partitions");
             const parts=value.parts.map(p=>IndexPartition.parse(p));
             if(new Set(parts.map(p=>p.language)).size!==parts.length)throw new Error("Duplicate partition");
-            resolve({graph,parts});
+            resolve({graph,parts,...(fingerprint?{fingerprint}:{})});
           }else resolve({graph});
         }catch{reject(new Error("Invalid index worker result"));}
       });

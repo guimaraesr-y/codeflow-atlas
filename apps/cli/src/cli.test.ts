@@ -120,7 +120,7 @@ test("cached reindex stages partitions without publication and commits only on e
     const staged=await prepareReindexWorkspace(root,cache);
     assert.equal(staged.graph.snapshot.id,indexWorkspace(root).snapshot.id);
     assert.equal(staged.parts?.length,2);assert.deepEqual(store.latest(),before);
-    store.publish(staged.graph,staged.parts);
+    store.publish(staged.graph,staged.parts,staged.fingerprint);
     assert.deepEqual(indexWithCache(root,store).stats.reused,["ts","python"]);
     assert.equal(store.latest()?.snapshot.id,staged.graph.snapshot.id);
     writeFileSync(join(root,"a.ts"),"export function broken(");
@@ -141,4 +141,29 @@ test("real reindex process cancellation rejects promptly during analysis and per
   assert.ok(started>0);assert.ok(performance.now()-started<3000,"Cancellation exceeded 3s");
   await assert.rejects(reindexWorkspace(root,undefined,abort.signal),/cancelled/);
   const next=await reindexWorkspace(root);assert.equal(next.snapshot.status,"complete");assert.equal(next.sources.length,600);
+});
+
+test("prepared exact cache hit avoids partition transfer and refuses superseded marker",async t=>{
+  const {realpathSync}=await import("node:fs"),{prepareReindexWorkspace}=await import("./reindex.js");
+  const {GraphStore}=await import("@codeflow/graph-store"),{indexWithCache}=await import("@codeflow/core");
+  const {persistentViews}=await import("./view-store.js");
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"atlas-exact-"))),cache=realpathSync(mkdtempSync(join(tmpdir(),"atlas-exact-cache-")));
+  t.after(()=>{rmSync(root,{recursive:true,force:true});rmSync(cache,{recursive:true,force:true});});
+  const file=join(root,"a.ts");writeFileSync(file,"export function a(){}");
+  const store=new GraphStore(root,cache);
+  try{
+    const first=indexWithCache(root,store).graph;
+    const staged=await prepareReindexWorkspace(root,cache);
+    assert.equal(staged.parts,undefined);assert.match(staged.fingerprint??"",/^[0-9a-f]{64}$/);
+    assert.deepEqual(staged.graph,first);
+    const persistence=persistentViews(root,cache);
+    assert.deepEqual(persistence.publish(staged.graph,staged.parts,staged.fingerprint),first);
+    writeFileSync(file,"export function b(){}");
+    const changed=await prepareReindexWorkspace(root,cache);
+    assert.equal(changed.parts?.length,1);
+    persistence.publish(changed.graph,changed.parts,changed.fingerprint);
+    assert.throws(()=>persistence.publish(staged.graph,staged.parts,staged.fingerprint),/Prepared cache changed/);
+    assert.equal(store.latest()?.snapshot.id,changed.graph.snapshot.id);
+    const hit=await prepareReindexWorkspace(root,cache);assert.equal(hit.parts,undefined);assert.deepEqual(hit.graph,store.latest());
+  }finally{store.close();}
 });
