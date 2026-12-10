@@ -36,3 +36,5 @@ Sem --cache, comportamento anterior (memória). Com --cache, comandos normais ve
 ## Validação
 
 Testes de equivalência incremental/full, persistência entre processos, reutilização após alteração de uma linguagem, adição/rename/delete, configuração, ignore, erro parcial, retenção, corrupção, colisão/rollback, schema incompatível, contenção e leitura histórica. Testes locais e CI Windows/Linux são gates do recorte.
+
+8o: reabertura CLI sem alterações usa fingerprint integral de entradas, config, escopo/diagnósticos de discovery e runtimes, associado transacionalmente ao snapshot mais recente. A descoberta segura, leitura e hash de todos os arquivos permanecem obrigatórios. O snapshot persistido é verificado por digest/schema e identidade das fontes; não revalida partições que não usa. --full, alteração de conteúdo/config/escopo/runtime ou publicação avulsa desativam atalho. Cache antigo continua válido e obtém marcador após publicação. stats.snapshotReused=true e published=false significam leitura sem nova publicação. Reindexação pela interface ainda usa preparação por partição; edição de arquivo continua conservadora por linguagem. Não é invalidação fina.

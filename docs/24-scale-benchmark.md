@@ -18,3 +18,6 @@ Run python benchmarks/memory.py 10000 --runs 5 after build. Independent node dri
 
 ## 8l: built browser layout benchmark (H4RYAN, 2026-12-10)
 200 nodes / 500 edges RIGHT: 844.1,644.3,697.8,713.5,684.7 ms; median 697.8 ms, p95 844.1 ms. DOWN 40 nodes/114 edges: 442.2,403.8,356.5,361.9,408.2 ms; median 403.8 ms, p95 442.2 ms. Includes worker startup/IPC, excludes React rendering and pan/zoom. 201 nodes rejected. UI fallback at 2s. 82 tests and Edge smoke passed.
+
+## 8o: exact snapshot reuse
+10k single run, H4RYAN Windows: cold 18895.60ms, first cache 21097.35ms, warm 5393.74ms (prior baseline 10431.42ms), one TS edit 12023.26ms, full 18339.46ms, snapshot equivalent. Fresh secure discovery alone 4579ms in cold run; 3s incremental gate not met. Snapshot fast path only for unchanged input, not changed partitions or browser reindex. Driver peak 1646.82MiB during cache benchmark; not aggregate RSS.

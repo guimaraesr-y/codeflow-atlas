@@ -22,7 +22,7 @@ test("SQLite persists immutable snapshots and unchanged partitions; full equival
   store.close();store=new GraphStore(workspace,cache);
   try{
     assert.deepEqual(store.latest(),first.graph);
-    const hit=indexWithCache(workspace,store);assert.deepEqual(hit.stats.reused,["ts","python"]);
+    const hit=indexWithCache(workspace,store);assert.deepEqual(hit.stats.reused,["ts","python"]);assert.equal(hit.stats.snapshotReused,true);assert.equal(hit.stats.published,false);
     assert.deepEqual(hit.graph,first.graph);
     assert.deepEqual(store.latest(),first.graph);
     writeFileSync(join(workspace,"a.ts"),"export function changed(){return 3;}");
@@ -200,5 +200,30 @@ test("oversized persisted view and preferences are rejected rather than material
   const store=new GraphStore(workspace,cache);try{
     assert.throws(()=>store.listViews(),/integrity/);
     assert.throws(()=>store.readPreferences(),/Invalid workspace preferences/);
+  }finally{store.close();}
+});
+
+test("exact input fingerprint reuses validated snapshot only after fresh discovery, invalidates on publish/config/content change",t=>{
+  const {workspace,cache}=setup(t);
+  const file=join(workspace,"a.ts");
+  writeFileSync(file,"export function a(){return 1;}");
+  const store=new GraphStore(workspace,cache);
+  try{
+    const first=indexWithCache(workspace,store);
+    const same=indexWithCache(workspace,store);assert.equal(same.stats.snapshotReused,true);assert.deepEqual(same.graph,first.graph);
+    writeFileSync(file,"export function a(){return 2;}");
+    const changed=indexWithCache(workspace,store);assert.notEqual(changed.graph.snapshot.id,first.graph.snapshot.id);
+    assert.notEqual(changed.stats.snapshotReused,true);assert.deepEqual(normalized(changed.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,".gitignore"),"ignored.ts");
+    writeFileSync(join(workspace,"ignored.ts"),"export function excluded(){}");
+    const ignored=indexWithCache(workspace,store);
+    assert.notEqual(ignored.stats.snapshotReused,true);assert.deepEqual(normalized(ignored.graph),normalized(indexWorkspace(workspace)));
+    assert.equal(indexWithCache(workspace,store).stats.snapshotReused,true);
+    store.publish(ignored.graph); // non-index publication must clear marker
+    assert.notEqual(indexWithCache(workspace,store).stats.snapshotReused,true);
+    assert.notEqual(indexWithCache(workspace,store,{full:true}).stats.snapshotReused,true);
+    writeFileSync(file,"export function broken(");
+    const partial=indexWithCache(workspace,store);assert.equal(partial.graph.snapshot.status,"partial");
+    assert.equal(store.latest()?.snapshot.id,ignored.graph.snapshot.id);
   }finally{store.close();}
 });
