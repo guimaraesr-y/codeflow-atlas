@@ -17,7 +17,7 @@ def build(destination):
         files[relative.as_posix()] = path.read_bytes()
     for name in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
                  "README.md", "CHANGELOG.md", "workers/python/analyzer.py",
-                 "apps/launcher/launcher.py", "apps/launcher/Atlas.pyw", "apps/launcher/atlas-gui.sh"):
+                 "apps/launcher/launcher.py", "apps/launcher/Atlas.pyw", "apps/launcher/atlas-gui.sh", "apps/launcher/requirements.txt"):
         add(Path(name))
     for package in PACKAGES:
         base = Path(package)
@@ -43,8 +43,8 @@ def build(destination):
         add(Path(name))
     files["codeflow.cmd"] = b'@echo off\r\nnode "%~dp0apps\\cli\\dist\\main.js" %*\r\nexit /b %errorlevel%\r\n'
     files["codeflow"] = b'#!/bin/sh\nset -eu\nbase=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec node "$base/apps/cli/dist/main.js" "$@"\n'
-    files["install.cmd"] = b'@echo off\r\npushd "%~dp0" || exit /b 1\r\ncall npx --yes pnpm@10.20.0 install --prod --frozen-lockfile --ignore-scripts\r\nif errorlevel 1 (popd & exit /b 1)\r\nnode apps\\cli\\dist\\main.js doctor --json\r\nset "result=%errorlevel%"\r\npopd\r\nexit /b %result%\r\n'
-    files["install.sh"] = b'#!/bin/sh\nset -eu\ncd -- "$(dirname -- "$0")"\nnpx --yes pnpm@10.20.0 install --prod --frozen-lockfile --ignore-scripts\nnode apps/cli/dist/main.js doctor --json\n'
+    files["install.cmd"] = b'@echo off\r\npushd "%~dp0" || exit /b 1\r\ncall npx --yes pnpm@10.20.0 install --prod --frozen-lockfile --ignore-scripts\r\nif errorlevel 1 (popd & exit /b 1)\r\npython -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes --upgrade --target apps\\launcher\\_vendor -r apps\\launcher\\requirements.txt\r\nif errorlevel 1 (popd & exit /b 1)\r\nnode apps\\cli\\dist\\main.js doctor --json\r\nset "result=%errorlevel%"\r\npopd\r\nexit /b %result%\r\n'
+    files["install.sh"] = b'#!/bin/sh\nset -eu\ncd -- "$(dirname -- "$0")"\nnpx --yes pnpm@10.20.0 install --prod --frozen-lockfile --ignore-scripts\npython3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes --upgrade --target apps/launcher/_vendor -r apps/launcher/requirements.txt\nnode apps/cli/dist/main.js doctor --json\n'
     files["Atlas.pyw"] = b'import runpy, sys\nfrom pathlib import Path\nbase = Path(__file__).resolve().parent / "apps/launcher"\nsys.path.insert(0, str(base))\nrunpy.run_path(str(base / "Atlas.pyw"), run_name="__main__")\n'
     files["atlas-gui"] = b'#!/bin/sh\nset -eu\nbase=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec python3 "$base/apps/launcher/launcher.py"\n'
     files["MANIFEST.json"] = (json.dumps({"format": 1, "files": {

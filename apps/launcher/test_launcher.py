@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 import urllib.request
-from launcher import Launcher, Session, make_command, valid_url, tk, ROOT
+from launcher import Launcher, Session, make_command, valid_url, tk, ctk, ROOT
 
 def until(predicate, window=None, timeout=25):
     deadline=time.monotonic()+timeout
@@ -60,20 +60,48 @@ class LauncherTests(unittest.TestCase):
                 session.stop()
                 self.assertEqual(session.process.wait(timeout=10),0)
     def test_native_window(self):
-        try:window=tk.Tk()
+        try:window=ctk.CTk()
         except tk.TclError as e:self.skipTest("No graphical session: "+str(e))
         opened=[]
         launcher=Launcher(window,opener=lambda url:opened.append(url) or True)
         try:
             launcher.workspace.set(str(ROOT/"fixtures/mixed"))
+            for geometry in ("990x750","850x720"):
+                window.geometry(geometry);window.update_idletasks();window.update()
+                for widget in (launcher.start_button,launcher.stop_button,launcher.browser_button,launcher.activity_label):
+                    # All action buttons must fit inside the corresponding rounded card.
+                    card=widget.master
+                    while card is not None and not (isinstance(card,ctk.CTkFrame) and card.cget("fg_color")=="#141C2A"):
+                        card=card.master
+                    self.assertIsNotNone(card)
+                    self.assertLessEqual(widget.winfo_rooty()+widget.winfo_height(),card.winfo_rooty()+card.winfo_height())
+                    self.assertLessEqual(widget.winfo_rootx()+widget.winfo_width(),card.winfo_rootx()+card.winfo_width())
+            window.geometry("990x750");window.update()
             launcher.start_button.invoke()
             until(lambda:bool(opened),window)
             self.assertTrue(valid_url(opened[0]))
+            self.assertEqual(launcher.chip.cget("text"),"ATIVO")
+            self.assertEqual(launcher.progress.get(),1)
+            self.assertTrue(all(dot.cget("text")=="✓" for dot,_ in launcher.phase_widgets))
             launcher.browser_button.invoke()
             self.assertEqual(opened[1],opened[0].split("/#")[0]+"/")
             launcher.stop_button.invoke()
             until(lambda:launcher.session is None,window)
-            self.assertEqual(str(launcher.start_button["state"]),"normal")
+            self.assertEqual(launcher.start_button.cget("state"),"normal")
+            self.assertEqual(launcher.chip.cget("text"),"PRONTO")
+            self.assertFalse(any("bootstrap" in line for line in launcher.activity))
+            with tempfile.TemporaryDirectory() as cache:
+                launcher.cache.set(cache)
+                launcher.start_button.invoke()
+                until(lambda:len(opened)>=3,window)
+                launcher.stop_button.invoke()
+                until(lambda:launcher.session is None,window)
+                launcher.start_button.invoke()
+                until(lambda:len(opened)>=4,window)
+                self.assertEqual(launcher.phase_widgets[0][0].cget("text"),"✓")
+                self.assertTrue(all(dot.cget("text")=="–" for dot,_ in launcher.phase_widgets[1:]))
+                launcher.stop_button.invoke()
+                until(lambda:launcher.session is None,window)
         finally:
             if launcher.session:
                 launcher.session.stop();launcher.session.process.wait(timeout=15)
