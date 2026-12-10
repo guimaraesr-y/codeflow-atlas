@@ -78,7 +78,7 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 
 ## Instalação do candidato privado
 
-Consulte [distribuição Windows/Linux](docs/26-distribution.md) para gerar, instalar e validar o ZIP pré-compilado, sem build no destino. Licença e distribuição pública ainda dependem de aprovação.
+Consulte [distribuição Windows/Linux](docs/26-distribution.md) para gerar, instalar e validar o ZIP pré-compilado, sem build no destino. Licença e distribuição pública ainda dependem de aprovação. Para abertura gráfica, use Atlas.pyw no Windows ou sh atlas-gui no Linux após a instalação.
 
 ## Desenvolvimento — índice estático experimental
 

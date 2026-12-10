@@ -16,7 +16,8 @@ def build(destination):
             raise ValueError("Missing or redirected runtime input: " + str(relative))
         files[relative.as_posix()] = path.read_bytes()
     for name in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
-                 "README.md", "CHANGELOG.md", "workers/python/analyzer.py"):
+                 "README.md", "CHANGELOG.md", "workers/python/analyzer.py",
+                 "apps/launcher/launcher.py", "apps/launcher/Atlas.pyw", "apps/launcher/atlas-gui.sh"):
         add(Path(name))
     for package in PACKAGES:
         base = Path(package)
@@ -44,6 +45,8 @@ def build(destination):
     files["codeflow"] = b'#!/bin/sh\nset -eu\nbase=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec node "$base/apps/cli/dist/main.js" "$@"\n'
     files["install.cmd"] = b'@echo off\r\npushd "%~dp0" || exit /b 1\r\ncall npx --yes pnpm@10.20.0 install --prod --frozen-lockfile --ignore-scripts\r\nif errorlevel 1 (popd & exit /b 1)\r\nnode apps\\cli\\dist\\main.js doctor --json\r\nset "result=%errorlevel%"\r\npopd\r\nexit /b %result%\r\n'
     files["install.sh"] = b'#!/bin/sh\nset -eu\ncd -- "$(dirname -- "$0")"\nnpx --yes pnpm@10.20.0 install --prod --frozen-lockfile --ignore-scripts\nnode apps/cli/dist/main.js doctor --json\n'
+    files["Atlas.pyw"] = b'import runpy, sys\nfrom pathlib import Path\nbase = Path(__file__).resolve().parent / "apps/launcher"\nsys.path.insert(0, str(base))\nrunpy.run_path(str(base / "Atlas.pyw"), run_name="__main__")\n'
+    files["atlas-gui"] = b'#!/bin/sh\nset -eu\nbase=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec python3 "$base/apps/launcher/launcher.py"\n'
     files["MANIFEST.json"] = (json.dumps({"format": 1, "files": {
         name: hashlib.sha256(data).hexdigest() for name, data in sorted(files.items())}},
         indent=2) + "\n").encode()
@@ -51,7 +54,7 @@ def build(destination):
         for name, data in sorted(files.items()):
             info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             info.create_system = 3
-            info.external_attr = (0o100755 if name in ("codeflow", "install.sh") else 0o100644) << 16
+            info.external_attr = (0o100755 if name in ("codeflow", "install.sh", "atlas-gui", "apps/launcher/atlas-gui.sh") else 0o100644) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(info, data)
     print(json.dumps({"archive": str(destination), "files": len(files),

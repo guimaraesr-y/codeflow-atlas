@@ -62,17 +62,27 @@ def main(archive):
         assert graph["snapshot"]["status"] == "complete", graph["diagnostics"]
         assert len(graph["sources"]) == 3 and graph["edges"]
         assert any(s["language"] == "python" for s in graph["sources"])
-        child = subprocess.Popen(["node", str(app / "apps/cli/dist/main.js"), "open",
+        for filename in ("Atlas.pyw","apps/launcher/launcher.py","apps/launcher/Atlas.pyw"):
+            compile((app/filename).read_bytes(),filename,"exec")
+        child = subprocess.Popen(["node", str(app / "apps/cli/dist/main.js"), "desktop-host",
                                   str(workspace), "--cache", str(cache)],
                                  cwd=base, env=env, text=True,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         try:
-            lines = queue.Queue(maxsize=1)
-            threading.Thread(target=lambda: lines.put(child.stdout.readline()), daemon=True).start()
-            line = lines.get(timeout=15)
-            prefix = "Local session URL (single-use; keep private): "
-            assert line.startswith(prefix), "Packaged server failed"
-            url = line.strip()[len(prefix):]
+            lines = queue.Queue()
+            def read_lines():
+                for line in child.stdout:lines.put(line)
+                lines.put(None)
+            threading.Thread(target=read_lines, daemon=True).start()
+            deadline=time.monotonic()+20
+            while True:
+                line=lines.get(timeout=max(.1,deadline-time.monotonic()))
+                assert line is not None,"Packaged desktop host exited"
+                event=json.loads(line)
+                assert event["event"]!="error",event
+                if event["event"]=="ready":break
+                assert time.monotonic()<deadline,"Packaged host timed out"
+            url=event["url"]
             origin, token = url.split("/#bootstrap=")
             with urllib.request.urlopen(origin + "/", timeout=10) as response:
                 html = response.read().decode()
@@ -109,12 +119,13 @@ def main(archive):
                 job = api("/v1/jobs/current")["job"]
             assert job["status"] == "completed", job
         finally:
-            child.terminate()
-            child.wait(timeout=10)
+            child.stdin.close()
+            assert child.wait(timeout=15)==0
+            child.stdout.close()
         print(json.dumps({"distributionSmoke": True, "platform": doctor["platform"],
                           "node": doctor["node"], "python": doctor["python"],
                           "unicodeAndSpaces": True, "sources": len(graph["sources"]),
-                          "cached": True, "webSession": True, "reindex": True}))
+                          "cached": True, "webSession": True, "reindex": True, "desktopHost": True, "guiWrappersCompile": True}))
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
