@@ -67,6 +67,8 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 | [20 — API local](docs/20-local-api.md) | Sessão, consultas e fonte verificada |
 | [21 — Interface web](docs/21-browser-ui.md) | React Flow, busca e navegação local |
 | [22 — Layout e evidências](docs/22-layout-inspector.md) | Worker ELK e leitura de fonte por evidência |
+| [26 - Distribuição e launcher](docs/26-distribution.md) | ZIP privado, janela nativa e instalação |
+| [27 - Auditoria representativa](docs/27-representative-audit.md) | Express e Flask, resultados e limitações |
 | [AGENTS.md](AGENTS.md) | Contrato dos agentes |
 
 ## Princípios
