@@ -151,12 +151,12 @@ const fail=(e:unknown)=>e instanceof Error?e.message:"Unexpected error";
 const isAbort=(e:unknown)=>e instanceof Error&&e.name==="AbortError";
 function name(n:ViewNode){return n.group?n.group.label: "name" in n.node?n.node.name:"label" in n.node?n.node.label:"relativePath" in n.node?n.node.relativePath:n.id;}
 function layout(flow:DisplayGraph,selected:string|null,positions?:Record<string,Point>){
-  const rows=new Map<number,number>();
+  const rows=new Map<number,number>(),vertical=flow.nodes.some(n=>"ownerSymbolId" in n.node);
   const nodes:Node[]=flow.nodes.map(n=>{
     const column=n.distance,row=rows.get(column)??0;rows.set(column,row+1);
     const kind=n.group?n.group.mode+" group":"kind" in n.node?n.node.kind:"file";
-    return {id:n.id,position:positions?.[n.id]??{x:column*350,y:row*125},className:"atlas-node "+("ownerSymbolId" in n.node?"cfg-"+n.node.kind+" ":"")+(flow.roots.includes(n.id)?"root-node":"")+(selected===n.id?" selected-node":""),
-      data:{label:<div className="node-content"><span className="node-kind">{kind}</span><strong>{name(n)}</strong><small>{n.group?n.group.members.length+" members · "+n.group.internalCount+" internal relations":n.source?.relativePath??"Boundary"}{"span" in n.node&&n.node.span?":"+n.node.span.start.line:""}</small></div>},sourcePosition:Position.Right,targetPosition:Position.Left,draggable:false};
+    return {id:n.id,position:positions?.[n.id]??(vertical?{x:row*275,y:column*190}:{x:column*350,y:row*125}),className:"atlas-node "+("ownerSymbolId" in n.node?"cfg-"+n.node.kind+" ":"")+(flow.roots.includes(n.id)?"root-node":"")+(selected===n.id?" selected-node":""),
+      data:{label:<div className="node-content"><span className="node-kind">{kind}</span><strong>{name(n)}</strong><small>{n.group?n.group.members.length+" members · "+n.group.internalCount+" internal relations":n.source?.relativePath??"Boundary"}{"span" in n.node&&n.node.span?":"+n.node.span.start.line:""}</small></div>},sourcePosition:vertical?Position.Bottom:Position.Right,targetPosition:vertical?Position.Top:Position.Left,draggable:false};
   });
   const edges:Edge[]=flow.edges.map(e=>({id:e.id,source:e.fromId,target:e.toId,label:typeof e.attributes.occurrences==="number"?e.kind+" ×"+e.attributes.occurrences:({"control_true":"true","control_false":"false","control_exception":"exception","control_next":"next"} as Record<string,string>)[e.kind]??e.kind,
     markerEnd:{type:MarkerType.ArrowClosed},style:{stroke:e.kind==="control_true"?"#58b89a":e.kind==="control_false"?"#d48a88":e.kind==="control_exception"?"#d5aa67":e.resolution==="resolved"?"#8999b3":"#c09b55",strokeWidth:1.5,...(e.resolution==="resolved"?{}:{strokeDasharray:"5 5"})}}));
@@ -283,7 +283,7 @@ function App(){
     if(visibleFlow.nodes.length>200||visibleFlow.edges.length>500){setLayoutStatus("Grid fallback");return;}
     let active=true,worker:Worker|undefined;
     const finish=()=>{worker?.terminate();};
-    const timer=setTimeout(()=>{if(active){active=false;setLayoutStatus("Grid fallback");finish();}},8000);
+    const timer=setTimeout(()=>{if(active){active=false;setLayoutStatus("Grid fallback");finish();}},2000);
     try{
       worker=new Worker(new URL("./layout.worker.ts",import.meta.url),{type:"module"});
       worker.onmessage=(event:MessageEvent<LayoutResponse>)=>{
@@ -295,7 +295,7 @@ function App(){
         active=false;clearTimeout(timer);finish();
       };
       worker.onerror=()=>{if(active){active=false;clearTimeout(timer);setLayoutStatus("Grid fallback");finish();}};
-      worker.postMessage({nodes:visibleFlow.nodes.map(n=>n.id),edges:visibleFlow.edges.map(e=>({id:e.id,source:e.fromId,target:e.toId}))} satisfies LayoutRequest);
+      worker.postMessage({direction:visibleFlow.nodes.some(n=>"ownerSymbolId" in n.node)?"DOWN":"RIGHT",nodes:visibleFlow.nodes.map(n=>n.id),edges:visibleFlow.edges.map(e=>({id:e.id,source:e.fromId,target:e.toId}))} satisfies LayoutRequest);
     }catch{active=false;clearTimeout(timer);finish();setLayoutStatus("Grid fallback");}
     return ()=>{active=false;clearTimeout(timer);finish();};
   },[visibleFlow]);
