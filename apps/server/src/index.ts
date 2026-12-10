@@ -63,9 +63,9 @@ function describeDiagnostic(d:Graph["diagnostics"][number],sources:Map<string,So
   return {...d,message:d.message.slice(0,1000),...(relativePath?{relativePath}:{})};
 }
 type Job={progress?:IndexProgress;failure?:{coverage:Graph["snapshot"]["coverage"];total:number;items:DiagnosticItem[]};id:string;status:JobStatus;startedAt:string;finishedAt?:string;snapshotId:string;resultSnapshotId?:string;error?:string};
-export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:(progress:(event:IndexProgress)=>void)=>Promise<Graph|{graph:Graph;parts?:IndexPartition[]}>;publishReindex?:(graph:Graph,parts?:IndexPartition[])=>Graph;preferences?:{read:()=>WorkspacePreferences;save:(prefs:WorkspacePreferences)=>WorkspacePreferences};views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
+export async function startServer(graphInput:Graph,options:{workspaceName:string;port?:number;readSource?:(source:Source)=>string;reindex?:(progress:(event:IndexProgress)=>void,signal:AbortSignal)=>Promise<Graph|{graph:Graph;parts?:IndexPartition[]}>;publishReindex?:(graph:Graph,parts?:IndexPartition[])=>Graph;preferences?:{read:()=>WorkspacePreferences;save:(prefs:WorkspacePreferences)=>WorkspacePreferences};views?:{list:()=>StoredView[];save:(view:PortableView)=>StoredView;delete:(id:string)=>boolean}}){
   let {graph,query,symbols,sources,fileSymbols,files}=graphState(graphInput);
-  let job:Job|null=null,closing=false;
+  let job:Job|null=null,closing=false,jobAbort:AbortController|null=null,jobDone:Promise<void>|null=null;
   const active=()=>job?.status==="running"||job?.status==="cancelling";
   const paginate=<T>(items:T[],offset=0,limit=50)=>{
     const end=Math.min(items.length,offset+limit);
@@ -128,13 +128,14 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     if(active())throw new ApiError(409,"JOB_ACTIVE","An indexing job is already active");
     const current:Job={id:token(),status:"running",startedAt:new Date().toISOString(),snapshotId:query.snapshotId};
     job=current;
+    const abort=new AbortController();jobAbort=abort;
     const phases=["discovery","typescript","python","integrations","validation"] as const;
-    void Promise.resolve().then(()=>options.reindex!(event=>{
+    jobDone=Promise.resolve().then(()=>options.reindex!(event=>{
       const parsed=IndexProgress.safeParse(event);
       if(!parsed.success||current.status!=="running"||closing)return;
       if(current.progress&&phases.indexOf(parsed.data.phase)<phases.indexOf(current.progress.phase))return;
       current.progress=parsed.data;
-    })).then(next=>{
+    },abort.signal)).then(next=>{
       if(current.status==="cancelling"||closing){current.status="cancelled";return;}
       const candidate=graphState("graph" in next?next.graph:next);
       if(candidate.graph.snapshot.status!=="complete"){
@@ -160,7 +161,7 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     const {jobId}=exact(z.strictObject({jobId:id}),req.params);
     exact(z.strictObject({}),req.body);
     if(!job||job.id!==jobId)throw new ApiError(404,"NOT_FOUND","Unknown job");
-    if(job.status==="running")job.status="cancelling";
+    if(job.status==="running"){job.status="cancelling";jobAbort?.abort();}
     else if(job.status!=="cancelling")throw new ApiError(409,"JOB_FINISHED","Job already finished");
     return reply.code(202).send({job:{...job}});
   });
@@ -247,5 +248,5 @@ export async function startServer(graphInput:Graph,options:{workspaceName:string
     catch{throw new ApiError(409,"STALE_SOURCE","Source changed, unreadable or no longer safe; reindex required");}
   });
   origin=await app.listen({host:"127.0.0.1",port:options.port??0});
-  return {origin,launchUrl:origin+"/#bootstrap="+bootstrap,close:()=>{closing=true;if(job?.status==="running")job.status="cancelling";return app.close();}};
+  return {origin,launchUrl:origin+"/#bootstrap="+bootstrap,close:async()=>{closing=true;if(job?.status==="running"){job.status="cancelling";jobAbort?.abort();}await app.close();await jobDone;}};
 }

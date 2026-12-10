@@ -95,7 +95,7 @@ test("framework entry is searchable and navigable through handler and service wi
   assert.ok(g.edges.some((e:{kind:string;resolution:string})=>e.kind==="handles"&&e.resolution==="inferred"));
 });
 
-test("reindex worker reads current workspace in an isolated thread",async t=>{
+test("reindex worker reads current workspace in an isolated process",async t=>{
   const {realpathSync}=await import("node:fs"),{reindexWorkspace}=await import("./reindex.js");
   const root=realpathSync(mkdtempSync(join(tmpdir(),"atlas-reindex-")));t.after(()=>rmSync(root,{recursive:true,force:true}));
   writeFileSync(join(root,"a.ts"),"export function before(){}");
@@ -128,4 +128,17 @@ test("cached reindex stages partitions without publication and commits only on e
     assert.equal(partial.graph.snapshot.status,"partial");assert.deepEqual(partial.parts,[]);
     assert.equal(store.latest()?.snapshot.id,staged.graph.snapshot.id);
   }finally{store.close();}
+});
+
+test("real reindex process cancellation rejects promptly during analysis and permits next job",async t=>{
+  const {realpathSync}=await import("node:fs"),{reindexWorkspace}=await import("./reindex.js");
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"atlas-cancel-")));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  for(let i=0;i<600;i++)writeFileSync(join(root,"a"+i+".ts"),"export function f"+i+"(){return "+i+";}");
+  const abort=new AbortController();let started=0;
+  await assert.rejects(reindexWorkspace(root,event=>{
+    if(event.phase==="typescript"){started=performance.now();setTimeout(()=>abort.abort(),100);}
+  },abort.signal),/cancelled/);
+  assert.ok(started>0);assert.ok(performance.now()-started<3000,"Cancellation exceeded 3s");
+  await assert.rejects(reindexWorkspace(root,undefined,abort.signal),/cancelled/);
+  const next=await reindexWorkspace(root);assert.equal(next.snapshot.status,"complete");assert.equal(next.sources.length,600);
 });
