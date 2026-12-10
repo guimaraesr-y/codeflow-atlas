@@ -7,7 +7,8 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "smoke": "node smoke.mjs",
-    "benchmark:layout": "node layout-benchmark.mjs"
+    "benchmark:layout": "node layout-benchmark.mjs",
+    "a11y": "node a11y.mjs"
   },
   "dependencies": {
     "@codeflow/contracts": "workspace:*",
@@ -22,6 +23,7 @@
     "@codeflow/server": "workspace:*",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "axe-core": "4.10.3",
     "playwright-core": "1.65.2",
     "vite": "8.4.2"
   }

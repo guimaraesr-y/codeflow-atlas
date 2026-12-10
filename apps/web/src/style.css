@@ -41,3 +41,6 @@ a:focus-visible,[tabindex]:focus-visible,.react-flow__node:focus-visible,.react-
 .node-list h3{font-size:12px;margin:10px 0 4px}.node-list button[aria-pressed=true]{background:var(--accent-bg);border-color:var(--accent);color:var(--accent)}
 .tabs{gap:7px;flex-wrap:wrap}.tabs button{min-height:28px}.filter-strip,.history-strip{flex-wrap:wrap;flex-shrink:0}
 @media(max-height:800px) and (min-width:761px){.main{overflow-y:auto}.canvas{min-height:240px;flex-shrink:0}}
+
+/* Keep required third-party attribution visible with sufficient contrast in either theme. */
+.react-flow__attribution{background:var(--panel)}.react-flow__attribution a{color:var(--muted)}

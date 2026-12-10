@@ -176,7 +176,7 @@ function SourcePreview({request,snapshotId}:{request:SourceRequest;snapshotId:st
   if(!result)return <p role="status" className="muted">Reading verified source…</p>;
   const lines=result.text.split(/\r\n|\r|\n/),start=Math.max(0,request.span.start.line-7),end=Math.min(lines.length,start+32);
   return <section className="source-preview"><div className="section-label">VERIFIED SOURCE</div><p className="path-text">{result.source.relativePath}:{request.span.start.line}</p>
-    <div className="code-window" tabIndex={0} aria-label="Source code">{lines.slice(start,end).map((line,i)=><div key={i+start} className={i+start+1>=request.span.start.line&&i+start+1<=request.span.end.line?"code-line highlighted":"code-line"}><span>{i+start+1}</span><code>{line.slice(0,1200)}{line.length>1200?" …":""}</code></div>)}</div>
+    <div className="code-window" role="region" tabIndex={0} aria-label="Source code">{lines.slice(start,end).map((line,i)=><div key={i+start} className={i+start+1>=request.span.start.line&&i+start+1<=request.span.end.line?"code-line highlighted":"code-line"}><span>{i+start+1}</span><code>{line.slice(0,1200)}{line.length>1200?" …":""}</code></div>)}</div>
     <small>Lines {start+1}–{end} of {lines.length} · hash verified</small></section>;
 }
 type FileHit={source:Graph["sources"][number];symbolCount:number};
