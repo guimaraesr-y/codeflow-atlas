@@ -1,0 +1,17 @@
+# 26 — Distribuição privada, Windows e Linux
+
+Candidato instalável sem compilar TypeScript no destino. Node 22.13+ (linha 22), Python 3.11–3.13, npm/npx e acesso ao registry na instalação são pré-requisitos. O ZIP contém runtime compilado, frontend, analisador Python, manifests e lockfile, demo mista e scripts. Não contém node_modules, repositórios do usuário, cache, credenciais ou runtimes embutidos. Não publicar sem aprovação de licença/distribuição.
+
+## Gerar
+
+No checkout confiável, executar pnpm ci:local, depois python scripts/package-runtime.py /caminho/novo/atlas.zip. O caminho deve ser novo. O manifesto SHA-256 permite verificar integridade dos arquivos; não é assinatura de autenticidade.
+
+## Instalar e abrir
+
+Extrair em uma pasta privada de sua escolha (fora de repositórios analisados). Windows: executar install.cmd, depois codeflow.cmd doctor --json e codeflow.cmd open fixtures/mixed. Linux: executar sh install.sh e sh codeflow doctor --json; abrir com sh codeflow open fixtures/mixed. A partir de outro diretório, passar caminho absoluto do launcher e do repositório alvo. Nenhuma instalação global ou alteração de PATH. Instala dependências de produção com lockfile congelado e scripts desabilitados somente na pasta confiável do Atlas. Abra a URL local de uso único impressa no terminal. Ctrl+C encerra o servidor. Cache opcional: criar diretório privado fora do alvo e passar --cache <diretório>. Para desinstalar, remover a pasta extraída; cache do usuário é separado, nunca removido automaticamente.
+
+## Validar
+
+python scripts/distribution-smoke.py /caminho/atlas.zip: extração limpa com espaços e Unicode, verificação de manifesto, instalação production-only, doctor, index JS/TS/Python, SQLite e sessão web autenticada. Não é instalador gráfico nem binário standalone/offline. Os runtimes precisam estar instalados. Não confundir instalador do Atlas com instalação de dependências do projeto analisado (proibida).
+
+Validação inicial em H4RYAN: Windows Node 22.23.2/Python 3.13.6 e Debian WSL Node 22.17.1/Python 3.11.2. Ambos instalaram ZIP pré-compilado fora do checkout com caminho Unicode, indexaram três arquivos e abriram sessão autenticada. Instalação por CLI, não standalone.
