@@ -28,9 +28,19 @@ const within = (root: string, path: string) => {
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".."+sep));
 };
 const same = (a: string,b: string) => process.platform === "win32" ? a.toLowerCase()===b.toLowerCase() : a===b;
-// Windows native resolution avoids repeated JS ancestor walks. Never memoize path checks.
-const resolveCheckedPath=process.platform==="win32"?realpathSync.native:realpathSync;
-function boundedRead(root: string, path: string, limit: number): Buffer {
+// Select one resolver for the entire walk. Windows can expose the same root
+// through a different native spelling (notably redirected temporary directories).
+// Preserve the JS canonical identity used by file IDs and SQLite. When native
+// resolution cannot agree on that root, fall back to the original JS resolver,
+// with all per-file containment, link, identity and post-read checks intact.
+function resolverForRoot(root:string):(path:string)=>string{
+  if(process.platform==="win32"){
+    try{if(same(realpathSync.native(root),root))return path=>realpathSync.native(path);}
+    catch{/* The original resolver still has to pass all guards. */}
+  }
+  return path=>realpathSync(path);
+}
+function boundedRead(root: string, path: string, limit: number,resolveCheckedPath:(path:string)=>string): Buffer {
   const before=lstatSync(path);
   if (!before.isFile() || before.isSymbolicLink() || before.nlink!==1 || before.size>limit) throw new Error("unsafe or oversized file");
   const real=resolveCheckedPath(path);
@@ -53,7 +63,7 @@ export function discover(input: string, limits: Partial<Limits> = {}): Discovery
   for(const n of Object.values(caps)) if(!Number.isSafeInteger(n) || n<1) throw new Error("invalid discovery budget");
   const given=lstatSync(input);
   if(!given.isDirectory() || given.isSymbolicLink()) throw new Error("workspace must be a real directory");
-  const root=realpathSync(input);
+  const root=realpathSync(input),resolveCheckedPath=resolverForRoot(root);
   const result: Discovery={rootKey:sha(root),files:[],configs:new Map(),diagnostics:[],partial:false};
   let bytes=0, candidates=0, excludedCount=0, visitedEntries=0, stopped=false;
   function warn(code:string,message:string) {
@@ -67,7 +77,7 @@ export function discover(input: string, limits: Partial<Limits> = {}): Discovery
     }
     candidates++;
     try {
-      const data=boundedRead(root,path,Math.min(caps.maxFileBytes,caps.maxTotalBytes-bytes));
+      const data=boundedRead(root,path,Math.min(caps.maxFileBytes,caps.maxTotalBytes-bytes),resolveCheckedPath);
       bytes+=data.length; return data;
     } catch {warn("FILE_SKIPPED","Unreadable, unsafe or oversized: "+rel);}
   }
@@ -135,6 +145,7 @@ export function discover(input: string, limits: Partial<Limits> = {}): Discovery
 export function readIndexedSource(root:string,source:Source):string {
   const segments=source.relativePath.split("/");
   if(!segments.length||segments.some(s=>!s||s==="."||s===".."||s.includes(":")||s.includes("\\")||s.includes("\0")||excluded.has(s.toLowerCase())||secret(s)))throw new Error("Unsafe source");
+  const resolveCheckedPath=resolverForRoot(root);
   if(lstatSync(root).isSymbolicLink()||!same(resolveCheckedPath(root),root)||source.fileId!=="file:"+sha(sha(root)+"\0"+source.relativePath))throw new Error("Workspace changed");
   let path=root;
   for(const s of segments.slice(0,-1)){
@@ -143,7 +154,7 @@ export function readIndexedSource(root:string,source:Source):string {
   }
   path=join(path,segments.at(-1)!);
   if(language(segments.at(-1)!)!==source.language||source.encoding!=="utf-8")throw new Error("Unsupported source");
-  const bytes=boundedRead(root,path,defaults.maxFileBytes);
+  const bytes=boundedRead(root,path,defaults.maxFileBytes,resolveCheckedPath);
   if(bytes.length!==source.size||sha(bytes)!==source.contentHash)throw new Error("Stale source");
   return new TextDecoder("utf-8",{fatal:true}).decode(bytes);
 }

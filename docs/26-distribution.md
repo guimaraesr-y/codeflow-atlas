@@ -23,3 +23,5 @@ Windows: após instalar o pacote, abra Atlas.pyw (Python com Tk e associação .
 ## Launcher moderno (8t)
 
 CustomTkinter 5.2.2 com darkdetect 0.8.0 e packaging 25.0, fixados por versão e SHA-256 em apps/launcher/requirements.txt. O instalador usa pip com --target apps/launcher/_vendor, --require-hashes, --only-binary e --no-deps; sem instalação global. Tk e pip continuam pré-requisitos. Para desenvolvimento, executar python -m pip install --require-hashes --only-binary=:all: --no-deps --target apps/launcher/_vendor -r apps/launcher/requirements.txt e depois python apps/launcher/launcher.py. Linux usa python3. Janela dark, fases reais, atividade limitada a quatro mensagens controladas, sem URL/token/código nos logs. Abertura automática preservada; Enter abre e Esc solicita encerramento. A instalação ainda depende de registry e runtimes locais.
+
+Nota de runtime: CustomTkinter registra suas fontes privadas no processo Windows; no Linux, a biblioteca copia suas fontes empacotadas para ~/.fonts no perfil do usuário durante a importação. Não instala dependências Python globalmente nem modifica PATH. A instalação do launcher requer acesso ao registry Python e pip.

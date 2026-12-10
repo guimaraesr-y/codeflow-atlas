@@ -19,7 +19,7 @@ test("discovery: nested ignore, hard exclusions, UTF-8, budget, no target writes
   writeFileSync(join(p,"src","ok.ts"),body);
   writeFileSync(join(p,"src","invalid.js"),Buffer.from([255,254]));
   const d=discover(p);
-  assert.deepEqual(d.files.map(f=>f.source.relativePath),["src/invalid.js","src/ok.ts"]);
+  assert.deepEqual(d.files.map(f=>f.source.relativePath),["src/invalid.js","src/ok.ts"],JSON.stringify(d.diagnostics));
   assert.equal(d.files[0]?.source.parseStatus,"failed");
   assert.equal(readFileSync(join(p,"src","ok.ts"),"utf8"),body);
   assert.equal(discover(p,{maxFileBytes:8}).partial,true);
@@ -454,4 +454,13 @@ test("hard-linked source and configuration are refused, including an indexed fil
   const d=discover(root);
   assert.equal(d.files.length,0);assert.equal(d.configs.size,0);assert.equal(d.partial,true);
   assert.equal(d.diagnostics.filter(x=>x.code==="FILE_SKIPPED").length,3);
+});
+
+test("canonical root in OS temporary directory keeps discovery and source identity consistent",t=>{
+  const root=realpathSync(temp(t));
+  writeFileSync(join(root,"file.ts"),"export function sample(){}");
+  const d=discover(root);
+  assert.equal(d.partial,false,JSON.stringify(d.diagnostics));
+  assert.equal(d.files.length,1);
+  assert.equal(readIndexedSource(root,d.files[0]!.source),"export function sample(){}");
 });
