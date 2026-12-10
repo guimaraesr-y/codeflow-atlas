@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: PRs #1–18 mergeados. PRs #19–31 empilhados: reindexação, jobs, filtros, agrupamento, histórico, recortes/exportação, SQLite v2, diagnósticos, preferências, fases e primeira rodada de acessibilidade. Validação local; CI hospedado bloqueado por cobrança. Próximos: auditoria ampliada de acessibilidade, benchmarks, hardening e empacotamento.
+- Implementação: PRs #1–18 mergeados; pilha #19–39 com reindexação, persistência, diagnósticos, acessibilidade, benchmarks, hardening, cancelamento físico e layout CFG vertical. Ciclo 8m unifica CI local/hospedado. Gates de latência incremental (3s em 10k), distribuição instalável, precisão em corpus representativo e auditoria final permanecem abertos. GitHub Actions bloqueado por cobrança.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.
