@@ -129,5 +129,5 @@ export function indexWithCache(path:string,cache:SnapshotCache,options:{full?:bo
 // Preparation is read-only: the caller owns the final transactional publication.
 export function prepareIndexWithCache(path:string,cache:PartitionReader,progress?:(event:IndexProgress)=>void){
   progress?.({phase:"discovery"});
-  return indexDiscovery(discover(path),{},cache,false,progress);
+  return indexDiscovery(discover(path),{},cache,false,progress,true);
 }

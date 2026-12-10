@@ -23,10 +23,10 @@ export async function launchDesktop(workspace:string,cache?:string):Promise<numb
     if(cache){const store=new GraphStore(root,cache);store.close();}
     const progress=(event:object)=>{if(!abort.signal.aborted)send({event:"progress",...event});};
     const prepared=cache?await prepareReindexWorkspace(root,cache,progress,abort.signal):
-      {graph:await reindexWorkspace(root,progress,abort.signal),parts:undefined};
+      {graph:await reindexWorkspace(root,progress,abort.signal),parts:undefined,fingerprint:undefined};
     if(abort.signal.aborted)return 0;
     const graph=persistence&&prepared.graph.snapshot.status==="complete"?
-      persistence.publish(prepared.graph,prepared.parts):prepared.graph;
+      persistence.publish(prepared.graph,prepared.parts,prepared.fingerprint):prepared.graph;
     if(abort.signal.aborted)return 0;
     server=await startServer(graph,{workspaceName:basename(root),readSource:source=>readIndexedSource(root,source),
       reindex:(report,signal)=>cache?prepareReindexWorkspace(root,cache,report,signal):reindexWorkspace(root,report,signal),
