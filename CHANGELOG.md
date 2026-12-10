@@ -23,3 +23,5 @@
 - Reversible file/directory grouping, navigation history, portable snapshot-bound views and JSON/Mermaid/SVG graph exports.
 - SQLite v2 persistent view library, durable completed reindex snapshots and diagnostics panel with rejected partial-index details.
 - Event contracts, fine-grained dependency invalidation and direct SQL queries remain future work.
+
+- Cycle 8u: CommonJS literal exports/require candidates, virtual relative directory resolution and external provenance; analyzer ts-0.6 / index-0.9, annotated positive/negative sites and pinned Express audit.

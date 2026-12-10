@@ -14,7 +14,7 @@ const defaultOptions:ts.CompilerOptions={target:ts.ScriptTarget.ES2022,module:ts
 function safeOptions(o:ts.CompilerOptions):ts.CompilerOptions {
   return {...defaultOptions,...o,allowJs:true,noLib:true,noEmit:true,skipLibCheck:true,noResolve:false,plugins:[],incremental:false,composite:false};
 }
-type Manifest={name?:unknown,type?:unknown,dependencies?:unknown,devDependencies?:unknown,peerDependencies?:unknown,optionalDependencies?:unknown,workspaces?:unknown};
+type Manifest={name?:unknown,type?:unknown,main?:unknown,dependencies?:unknown,devDependencies?:unknown,peerDependencies?:unknown,optionalDependencies?:unknown,workspaces?:unknown};
 const record=(x:unknown):Record<string,unknown>=>x!==null&&typeof x==="object"&&!Array.isArray(x)?x as Record<string,unknown>:{};
 const packageName=(s:string)=>/^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+$/.test(s)&&!s.split("/").some(x=>x==="."||x==="..");
 export function projectResolution(fs:ReadonlyMap<string,string>, sourceNames:readonly string[], diagnostic:(code:string,message:string)=>void) {
@@ -117,11 +117,39 @@ export function projectResolution(fs:ReadonlyMap<string,string>, sourceNames:rea
     if(options?.moduleResolution===ts.ModuleResolutionKind.Bundler||options?.module===ts.ModuleKind.ESNext)return ts.ModuleKind.ESNext;
     return nearest(file)?.type==="module"?ts.ModuleKind.ESNext:ts.ModuleKind.CommonJS;
   }
-  function resolve(name:string,file:string,usage?:"import"|"require"):ts.ResolvedModuleWithFailedLookupLocations {
+  // Node's legacy relative directory lookup is not always modeled by the
+  // NodeNext checker (notably require("../")). Only use indexed manifests and
+  // source files, never consult node_modules or the actual filesystem.
+  function relativeDirectory(name:string,file:string):string|undefined{
+    if(!/^(?:\.\.?)(?:\/|$)/.test(name)||name.includes("\\")||name.includes("\0"))return;
+    const directory=posix.resolve(posix.dirname(file),name);
+    if(!inside(directory)||!entries.has(directory))return;
+    const manifestPath=posix.join(directory,"package.json");
+    const manifest=manifests.get(directory);
+    if(fs.has(manifestPath)&&!manifest)return;
+    if(manifest?.type==="module")return;
+    const main=manifest?.main;
+    if(main!==undefined&&typeof main!=="string")return;
+    if(typeof main==="string"&&main){
+      if(posix.isAbsolute(main)||main.includes("\\")||main.includes("\0"))return;
+      const entry=posix.resolve(directory,main);
+      if(!inside(entry)||!(entry===directory||entry.startsWith(directory+"/")))return;
+      const possibilities=[entry,entry+".js",posix.join(entry,"index.js")];
+      return possibilities.find(p=>p.startsWith(directory+"/")&&/\.(?:js|cjs)$/.test(p)&&fs.has(p)&&nearest(p)?.type!=="module");
+    }
+    const index=posix.join(directory,"index.js");
+    return fs.has(index)?index:undefined;
+  }
+  function resolve(name:string,file:string,usage?:"import"|"require"):ts.ResolvedModuleWithFailedLookupLocations&{atlasDirectoryFallback?:true} {
     const options=perFile.get(file)??safeOptions({});
     const mode=modeFor(file,usage);
     const direct=ts.resolveModuleName(name,file,options,virtualHost,undefined,undefined,mode);
     if(direct.resolvedModule)return direct;
+    if(usage==="require"){
+      const candidate=relativeDirectory(name,file);
+      if(candidate)return {...direct,atlasDirectoryFallback:true,resolvedModule:{
+        resolvedFileName:candidate,extension:candidate.endsWith(".cjs")?ts.Extension.Cjs:ts.Extension.Js,isExternalLibraryImport:false}};
+    }
     const parts=name.split("/");
     const pkg=name.startsWith("@")?parts.slice(0,2).join("/"):parts[0]??"";
     if(!packageName(pkg)||!declared(file,pkg))return direct;
@@ -147,5 +175,5 @@ export function projectResolution(fs:ReadonlyMap<string,string>, sourceNames:rea
         const i=key.indexOf("*");return i<0?key===name:name.startsWith(key.slice(0,i))&&name.endsWith(key.slice(i+1));
       });
   }
-  return {resolve,isInternal,uncertain,options:safeOptions({})};
+  return {resolve,isInternal,uncertain,commonJS:(file:string)=>modeFor(file,undefined)===ts.ModuleKind.CommonJS,options:safeOptions({})};
 }

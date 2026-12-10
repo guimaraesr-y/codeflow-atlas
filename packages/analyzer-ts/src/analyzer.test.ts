@@ -270,3 +270,72 @@ test("Express unresolved handler and two distinct mounts retain evidence",()=>{
     assert.equal(g.edges.filter(x=>x.toId===e.id&&x.kind==="registers").length,2);
   }
 });
+
+test("CommonJS direct, property, destructured and forwarded callable candidates; external require",()=>{
+  const g=analyzeTypeScript([
+    src("lib.js","function save(){}; exports.save=save; exports.other=function other(){};","javascript"),
+    src("factory.js","function factory(){}; exports=module.exports=factory; exports.save=function write(){};","javascript"),
+    src("index.js","module.exports=require('./factory');","javascript"),
+    src("caller.js","var lib=require('./lib'); var save=require('./lib').save; const {other:run}=require('./lib'); var factory=require('./index'); var fs=require('node:fs'); function main(){lib.save();save();run();factory();factory.save();fs.readFileSync('x');}","javascript")
+  ]);
+  const main=g.symbols.find(s=>s.name==="main")!;
+  const edges=g.edges.filter(e=>e.kind==="calls"&&e.fromId===main.id);
+  const names=edges.filter(e=>e.resolution==="inferred").map(e=>g.symbols.find(s=>s.id===e.toId)?.name).sort();
+  assert.deepEqual(names,["factory","other","save","save","write"]);
+  assert.equal(edges.filter(e=>e.resolution==="external").length,1);
+  assert.ok(edges.filter(e=>e.resolution==="inferred").every(e=>e.evidence[0]?.ruleId==="A-18"));
+});
+test("CommonJS candidates reject shadowed require, mutations, computed and conditional exports",()=>{
+  const g=analyzeTypeScript([
+    src("lib.js","function save(){}; exports.save=save;","javascript"),
+    src("bad.js","function save(){}; exports.save=save; if(flag) exports.save=other;","javascript"),
+    src("dynamic.js","function save(){}; exports.save=save; exports[key]=other;","javascript"),
+    src("caller.js","var lib=require('./lib'); lib.save=other; var bad=require('./bad'); var dynamic=require('./dynamic'); var direct=require('./lib').save; direct=other; function run(require){var shadow=require('./lib'); shadow.save();lib.save();bad.save();dynamic.save();direct();}","javascript")
+  ]);
+  const run=g.symbols.find(s=>s.name==="run")!;
+  assert.equal(g.edges.filter(e=>e.fromId===run.id&&e.kind==="calls"&&g.symbols.some(s=>s.id===e.toId&&s.name==="save")).length,0);
+});
+
+test("relative CommonJS directory main/index and forwarded default without leaving virtual workspace",()=>{
+  const g=analyzeTypeScript([
+    src("package-entry.js","function factory(){}; module.exports=factory;","javascript"),
+    src("lib/index.js","function helper(){}; module.exports=helper;","javascript"),
+    src("nested/caller.js","var app=require('../'); var lib=require('../lib/'); function run(){app();lib();}","javascript"),
+    src("nested/escape.js","var outside=require('../../external'); outside();","javascript")
+  ],new Map([["package.json",JSON.stringify({main:"package-entry.js"})]]));
+  const run=g.symbols.find(s=>s.name==="run")!;
+  assert.deepEqual(g.edges.filter(e=>e.fromId===run.id&&e.kind==="calls"&&e.resolution==="inferred").map(e=>g.symbols.find(s=>s.id===e.toId)?.name).sort(),["factory","helper"]);
+  assert.ok(g.edges.some(e=>e.kind==="calls"&&e.resolution==="unresolved"&&g.boundaries.some(b=>b.id===e.toId&&b.label==="outside")));
+});
+
+test("CommonJS oracle: object exports, repeated sites, reexport cycles and escaped or overwritten bindings",()=>{
+  const g=analyzeTypeScript([
+    src("object.cjs","function a(){}; const b=()=>{}; module.exports={a,alias:b};","javascript"),
+    src("reexport.cjs","module.exports=require('./object.cjs');","javascript"),
+    src("cycle-a.cjs","module.exports=require('./cycle-b.cjs');","javascript"),
+    src("cycle-b.cjs","module.exports=require('./cycle-a.cjs');","javascript"),
+    src("escaped.cjs","function a(){}; exports.a=a; const alias=exports; alias.a=other;","javascript"),
+    src("loop.cjs","function a(){}; exports.a=a; for(exports of list){}","javascript"),
+    src("overwrite.cjs","function a(){}; exports.a=a; module.exports={};","javascript"),
+    src("consumer.cjs",[
+      "var obj=require('./reexport.cjs'); var {a: renamed,alias}=require('./object.cjs');",
+      "var cycle=require('./cycle-a.cjs'); var escaped=require('./escaped.cjs');",
+      "var loop=require('./loop.cjs'); var overwrite=require('./overwrite.cjs');",
+      "function run(){",
+      "  obj.a();",
+      "  renamed();",
+      "  alias();",
+      "  cycle();",
+      "  escaped.a();",
+      "  loop.a();",
+      "  overwrite.a();",
+      "}"
+    ].join("\n"),"javascript")
+  ]);
+  const run=g.symbols.find(s=>s.name==="run")!,byId=new Map(g.symbols.map(s=>[s.id,s]));
+  const calls=g.edges.filter(e=>e.kind==="calls"&&e.fromId===run.id).sort((a,b)=>a.evidence[0]!.span.start.line-b.evidence[0]!.span.start.line);
+  assert.deepEqual(calls.map(e=>[e.evidence[0]!.span.start.line,e.resolution,byId.get(e.toId)?.qualifiedName??null]),[
+    [5,"inferred","object.cjs.a"],[6,"inferred","object.cjs.a"],[7,"inferred","object.cjs.b"],
+    [8,"unresolved",null],[9,"unresolved",null],[10,"unresolved",null],[11,"unresolved",null]
+  ]);
+});

@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: código dos PRs #1–43 integrado na main (8a53700); ciclos 8q–8s: launcher desktop, reutilização de snapshot preparado e auditoria inicial Express/Flask. Incremental fino (3s/10k), oracle representativo, Q-09 invariantes, auditoria manual e distribuição standalone ainda abertos. CI hospedado bloqueado por cobrança.
+- Implementação: PRs #1–47 integrados na main (5859bfe); launcher moderno, CI hospedado Windows/Linux restaurado. Ciclo 8u amplia CommonJS (A-18), candidatos internos e boundaries externas; ver docs/27-representative-audit.md. Próximos: dispatch conservador de objetos/aliases, corpus semântico por linguagem, incremental fino 3s/10k, auditoria manual e final. Distribuição standalone adiada pelo proprietário.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.
