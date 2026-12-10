@@ -7,8 +7,8 @@ import {indexWorkspace,indexWithCache} from "../packages/core/dist/index.js";
 import {GraphQuery} from "../packages/query/dist/index.js";
 import {GraphStore} from "../packages/graph-store/dist/index.js";
 
-const size=Number(process.argv[2]??1000),runs=Number(process.argv[3]??1);
-if(![100,1000,10000].includes(size)||!Number.isInteger(runs)||runs<1||runs>5||process.argv.length>4)throw new Error("Usage: node benchmarks/scale.mjs [100|1000|10000] [1..5]");
+const size=Number(process.argv[2]??1000),runs=Number(process.argv[3]??1),largeCache=process.argv[4]==="--cache";
+if(![100,1000,10000].includes(size)||!Number.isInteger(runs)||runs<1||runs>5||(process.argv.length>5||(process.argv.length===5&&!largeCache)))throw new Error("Usage: node benchmarks/scale.mjs [100|1000|10000] [1..5] [--cache]");
 const root=realpathSync(mkdtempSync(join(tmpdir(),"atlas-scale-"))),workspace=join(root,"workspace"),cache=join(root,"cache");
 const p=(xs,q)=>[...xs].sort((a,b)=>a-b)[Math.ceil(xs.length*q)-1]??null;
 const summary=xs=>({medianMs:p(xs,.5),p95Ms:p(xs,.95),samples:xs.length});
@@ -50,7 +50,7 @@ try{
     search.push(a.ms);neighbors.push(timed(()=>q.neighbors([s.id],{depth:2})).ms);
   }
   console.log(JSON.stringify({event:"queries",constructionMs:built.ms,search:summary(search),neighbors:summary(neighbors),driverPeakMiB:peak()}));
-  if(size<=1000&&graph.snapshot.status==="complete"){
+  if((size<=1000||largeCache)&&graph.snapshot.status==="complete"){
     store=new GraphStore(workspace,cache);
     const first=timed(()=>indexWithCache(workspace,store)),warm=timed(()=>indexWithCache(workspace,store));
     if(first.value.graph.snapshot.id!==graph.snapshot.id||warm.value.graph.snapshot.id!==graph.snapshot.id)throw new Error("Cold/cache equivalence failed");
