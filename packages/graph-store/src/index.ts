@@ -89,7 +89,17 @@ export class GraphStore{
   readPartition(language:Partition,key:string):unknown{
     return decode(this.db.prepare("SELECT CASE WHEN length(CAST(body AS BLOB))<=? THEN body ELSE NULL END AS body,digest FROM partitions WHERE language=? AND cache_key=?").get(maxBytes,language,key));
   }
-  publish(graph:Graph,parts?:{language:Partition;key:string;facts:unknown}[]){
+  readIndex(fingerprint:string):Graph|undefined{
+    // Atomically read marker + referenced payload in one statement; never
+    // mix an index marker from one concurrent writer with another snapshot.
+    const row=this.db.prepare("SELECT s.id,CASE WHEN length(CAST(s.body AS BLOB))<=? THEN s.body ELSE NULL END AS body,s.digest FROM metadata m JOIN metadata l ON l.key='latest' JOIN snapshots s ON s.id=l.value WHERE m.key='index:fingerprint:v1' AND m.value=?||':'||s.id").get(maxBytes,fingerprint);
+    if(!row)return undefined;
+    const graph=Graph.parse(decode(row));
+    if(graph.snapshot.id!==row.id||graph.snapshot.status!=="complete")throw new Error("Invalid cached index");
+    return graph;
+  }
+  publish(graph:Graph,parts?:{language:Partition;key:string;facts:unknown}[],fingerprint?:string){
+    if(fingerprint!==undefined&&(!parts||!/^[0-9a-f]{64}$/.test(fingerprint)))throw new Error("Invalid index fingerprint");
     const parsed=Graph.parse(graph);
     if(parsed.snapshot.status!=="complete")throw new Error("Only complete snapshots can be published");
     const snapshot=encode(parsed),encoded=parts?.map(p=>({...p,...encode(p.facts)}));
@@ -110,6 +120,8 @@ export class GraphStore{
       for(const p of encoded)db.prepare("INSERT INTO partitions VALUES (?,?,?,?) ON CONFLICT(language) DO UPDATE SET cache_key=excluded.cache_key,body=excluded.body,digest=excluded.digest WHERE partitions.cache_key<>excluded.cache_key OR partitions.digest<>excluded.digest").run(p.language,p.key,p.body,p.digest);
       }
       db.prepare("INSERT INTO metadata VALUES ('latest',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(parsed.snapshot.id);
+      if(fingerprint!==undefined)db.prepare("INSERT INTO metadata VALUES ('index:fingerprint:v1',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(fingerprint+":"+parsed.snapshot.id);
+      else db.prepare("DELETE FROM metadata WHERE key='index:fingerprint:v1'").run();
       db.prepare("DELETE FROM snapshots WHERE id NOT IN (SELECT id FROM snapshots ORDER BY (id=?) DESC,published DESC,rowid DESC LIMIT ?)").run(parsed.snapshot.id,retention);
       db.exec("COMMIT");
       return canonical;

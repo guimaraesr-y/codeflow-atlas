@@ -12,11 +12,12 @@ type Partition="ts"|"python";
 export interface PartitionReader {
   rootKey:string;
   readPartition(language:Partition,key:string):unknown;
+  readIndex?(fingerprint:string):Graph|undefined;
 }
 export interface SnapshotCache extends PartitionReader {
-  publish(graph:Graph,parts:IndexPartition[]):Graph;
+  publish(graph:Graph,parts:IndexPartition[],fingerprint?:string):Graph;
 }
-export interface CacheStats {reused:Partition[];analyzed:Partition[];published:boolean}
+export interface CacheStats {reused:Partition[];analyzed:Partition[];published:boolean;snapshotReused?:boolean}
 function empty():Facts{return {sources:[],symbols:[],boundaries:[],controls:[],edges:[],diagnostics:[]};}
 function verified(raw:unknown,files:InputFile[]):Facts{
   const facts=raw as Facts;
@@ -43,12 +44,36 @@ function analyze(files:InputFile[],runner:()=>Facts,language:string):Facts{
   }
 }
 const order=(a:string,b:string)=>a<b?-1:a>b?1:0;
-function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:PartitionReader,full=false,progress?:(event:IndexProgress)=>void){
+function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:PartitionReader,full=false,progress?:(event:IndexProgress)=>void,allowSnapshotReuse=false){
   if(cache&&cache.rootKey!==d.rootKey)throw new Error("Cache workspace mismatch");
   const stats:CacheStats={reused:[],analyzed:[],published:false};
   const parts:{language:Partition;key:string;facts:Facts}[]=[];
   const configHash=sha(JSON.stringify({files:[...d.configs].sort(([a],[b])=>order(a,b)).map(([p,c])=>[p,sha(c)]),limits:Object.entries(limits).sort(([a],[b])=>order(a,b))}));
   const manifest=(files:InputFile[])=>files.map(f=>[f.source.relativePath,f.source.contentHash,f.source.language]).sort((a,b)=>order(a[0]!,b[0]!));
+  const js=d.files.filter(f=>f.source.language!=="python"),py=d.files.filter(f=>f.source.language==="python");
+  const pythonRuntime=cache&&py.length?findPython():null;
+  const runtimeKey=pythonRuntime?JSON.stringify(pythonRuntime):"unavailable";
+  // Full discovery and hashing still happen before this lookup. Never trust mtimes,
+  // a watcher, or a cached manifest to decide whether sources are unchanged.
+  const fingerprint=sha(JSON.stringify(["snapshot-reuse-v1",version,d.rootKey,configHash,
+    process.platform,process.arch,process.versions.node,runtimeKey,manifest(d.files),d.diagnostics]));
+  const eligible=!d.partial&&(!py.length||pythonRuntime!==null);
+  if(cache&&!full&&eligible&&allowSnapshotReuse&&cache.readIndex){
+    const cached=cache.readIndex(fingerprint);
+    if(cached){
+      const known=new Map(cached.sources.map(s=>[s.fileId,s]));
+      if(cached.snapshot.status!=="complete"||cached.snapshot.analyzerVersion!==version||
+        cached.snapshot.configHash!==configHash||cached.sources.length!==d.files.length||
+        JSON.stringify(cached.diagnostics)!==JSON.stringify(d.diagnostics)||d.files.some(f=>{
+          const s=known.get(f.source.fileId);
+          return !s||s.relativePath!==f.source.relativePath||s.contentHash!==f.source.contentHash||
+            s.size!==f.source.size||s.encoding!==f.source.encoding||s.language!==f.source.language||s.parseStatus!=="parsed";
+        }))throw new Error("Cached index identity mismatch");
+      stats.reused=[...(js.length?["ts" as const]:[]),...(py.length?["python" as const]:[])];
+      stats.snapshotReused=true;
+      return {graph:cached,stats,parts:[],fingerprint};
+    }
+  }
   function partition(language:Partition,files:InputFile[],runner:()=>Facts,runtime:string):Facts{
     if(!files.length)return empty();
     const key=sha(JSON.stringify([version,d.rootKey,language,runtime,configHash,manifest(files)]));
@@ -66,12 +91,10 @@ function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:PartitionReade
     parts.push({language,key,facts});
     return facts;
   }
-  const js=d.files.filter(f=>f.source.language!=="python"),py=d.files.filter(f=>f.source.language==="python");
-  const pythonRuntime=cache&&py.length?findPython():null;
   progress?.({phase:"typescript",files:js.length});
   const facts=partition("ts",js,()=>runStaticWorker(js,d.configs),process.versions.node);
   progress?.({phase:"python",files:py.length});
-  const python=partition("python",py,()=>runPythonWorker(py),pythonRuntime?JSON.stringify(pythonRuntime):"unavailable");
+  const python=partition("python",py,()=>runPythonWorker(py),runtimeKey);
   const diagnostics:Diagnostic[]=[...d.diagnostics,...facts.diagnostics,...python.diagnostics];
   const sources=[...facts.sources,...python.sources].sort((a,b)=>order(a.relativePath,b.relativePath));
   const coverage={eligible:sources.length,parsed:0,partial:0,failed:0,skipped:0};
@@ -88,7 +111,7 @@ function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:PartitionReade
   const graph=Graph.parse({snapshot:{id:"snapshot:"+sha([d.rootKey,configHash,manifestHash,version,partial?"partial":"complete",sha(JSON.stringify(graphFacts))].join("\0")),
       schemaVersion:1,analyzerVersion:version,configHash,manifestHash,dirty:true,
       createdAt:new Date().toISOString(),status:partial?"partial":"complete",coverage},...graphFacts});
-  return {graph,stats,parts:graph.snapshot.status==="complete"?parts:[]};
+  return {graph,stats,parts:graph.snapshot.status==="complete"?parts:[],fingerprint:eligible?fingerprint:undefined};
 }
 export function indexWorkspace(path:string,limits:Partial<Limits>={},progress?:(event:IndexProgress)=>void):Graph{
   progress?.({phase:"discovery"});
@@ -96,9 +119,10 @@ export function indexWorkspace(path:string,limits:Partial<Limits>={},progress?:(
 }
 export function indexWithCache(path:string,cache:SnapshotCache,options:{full?:boolean;limits?:Partial<Limits>}={}){
   const limits=options.limits??{};
-  const {graph,stats,parts}=indexDiscovery(discover(path,limits),limits,cache,options.full??false);
+  const {graph,stats,parts,fingerprint}=indexDiscovery(discover(path,limits),limits,cache,options.full??false,undefined,true);
+  if(stats.snapshotReused)return {graph,stats};
   if(graph.snapshot.status==="complete"){
-    const canonical=cache.publish(graph,parts);stats.published=true;return {graph:canonical,stats};
+    const canonical=cache.publish(graph,parts,fingerprint);stats.published=true;return {graph:canonical,stats};
   }
   return {graph,stats};
 }
