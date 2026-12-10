@@ -372,3 +372,31 @@ test("CommonJS aliases do not recover stale exports through direct or indirect w
   const owners=new Set(g.symbols.filter(s=>s.name==="run"||s.name==="run2").map(s=>s.id));
   assert.equal(g.edges.filter(e=>owners.has(e.fromId)&&e.toId===target.id&&e.kind==="calls").length,0);
 });
+
+test("literal object and CommonJS single-return factory method candidates",()=>{
+  const g=analyzeTypeScript([
+    src("factory.cjs","function save(){}; function factory(){return {save, write(){}};} module.exports=factory;","javascript"),
+    src("caller.cjs",[
+      "const factory=require('./factory.cjs');",
+      "const app=factory(); const alias=app;",
+      "const local={run(){}};",
+      "function main(){ alias.save(); app.write(); factory().save(); local.run(); }"
+    ].join("\n"),"javascript")
+  ]);
+  const main=g.symbols.find(s=>s.name==="main")!;
+  const calls=g.edges.filter(e=>e.kind==="calls"&&e.fromId===main.id&&e.evidence[0]?.ruleId==="A-19");
+  assert.deepEqual(calls.map(e=>g.symbols.find(s=>s.id===e.toId)?.name).sort(),["run","save","save","write"]);
+  assert.ok(calls.every(e=>e.resolution==="inferred"));
+});
+test("literal shape refuses receiver writes, direct escapes, getters and spread",()=>{
+  const g=analyzeTypeScript([src("a.ts",[
+    "function save(){}",
+    "const obj={save}; const alias=obj; alias.save=other;",
+    "const escaped={save}; unknown(escaped);",
+    "const getter={get save(){return other;}};",
+    "const spread={save,...unknown};",
+    "function main(){obj.save();alias.save();escaped.save();getter.save();spread.save();}"
+  ].join("\n"))]);
+  const main=g.symbols.find(s=>s.name==="main")!;
+  assert.equal(g.edges.filter(e=>e.kind==="calls"&&e.fromId===main.id&&e.resolution!=="unresolved").length,0);
+});
