@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: PRs #1–47 integrados na main (5859bfe); launcher moderno, CI hospedado Windows/Linux restaurado. Ciclo 8u amplia CommonJS (A-18), candidatos internos e boundaries externas; ver docs/27-representative-audit.md. Próximos: dispatch conservador de objetos/aliases, corpus semântico por linguagem, incremental fino 3s/10k, auditoria manual e final. Distribuição standalone adiada pelo proprietário.
+- Implementação: PRs #1–48 integrados na main (6c26f87); ciclos 8v–8x ampliam aliases CommonJS, objetos/factories, oracle inicial Express/Flask e perfil incremental por fase. Próximos: construtores CommonJS, overloads Python, mixins conservadores, oracle >=200 sites por linguagem incluindo TypeScript real, incremental fino 3s/10k, auditoria manual e final. Distribuição adiada pelo proprietário.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.

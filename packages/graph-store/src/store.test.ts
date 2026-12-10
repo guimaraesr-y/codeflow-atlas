@@ -227,3 +227,20 @@ test("exact input fingerprint reuses validated snapshot only after fresh discove
     assert.equal(store.latest()?.snapshot.id,ignored.graph.snapshot.id);
   }finally{store.close();}
 });
+
+test("cache progress reports discovery, analysis stages, and exact reuse without fake stages",t=>{
+  const {workspace,cache}=setup(t);writeFileSync(join(workspace,"a.ts"),"function a(){}");
+  const store=new GraphStore(workspace,cache);
+  try{
+    const phases:string[]=[];
+    indexWithCache(workspace,store,{progress:event=>phases.push(event.phase)});
+    assert.deepEqual(phases,["discovery","typescript","python","integrations","validation"]);
+    phases.length=0;
+    assert.equal(indexWithCache(workspace,store,{progress:event=>phases.push(event.phase)}).stats.snapshotReused,true);
+    assert.deepEqual(phases,["discovery"]);
+    writeFileSync(join(workspace,"a.ts"),"function b(){}");
+    phases.length=0;
+    indexWithCache(workspace,store,{progress:event=>phases.push(event.phase)});
+    assert.deepEqual(phases,["discovery","typescript","python","integrations","validation"]);
+  }finally{store.close();}
+});

@@ -52,10 +52,22 @@ try{
   console.log(JSON.stringify({event:"queries",constructionMs:built.ms,search:summary(search),neighbors:summary(neighbors),driverPeakMiB:peak()}));
   if((size<=1000||largeCache)&&graph.snapshot.status==="complete"){
     store=new GraphStore(workspace,cache);
-    const first=timed(()=>indexWithCache(workspace,store)),warm=timed(()=>indexWithCache(workspace,store));
+    // Wrap only benchmark calls; production storage and invalidation stay unchanged.
+    function cacheRun(label){
+      const events=[],operations=[],start=performance.now();
+      const measure=(name,fn)=>{const t=performance.now();try{return fn();}finally{operations.push({name,atMs:Math.round(t-start),ms:Math.round((performance.now()-t)*100)/100});}};
+      const instrumented={rootKey:store.rootKey,
+        readIndex:key=>measure("readIndex",()=>store.readIndex(key)),
+        readPartition:(language,key)=>measure("readPartition:"+language,()=>store.readPartition(language,key)),
+        publish:(graph,parts,fingerprint)=>measure("publish",()=>store.publish(graph,parts,fingerprint))};
+      const run=timed(()=>indexWithCache(workspace,instrumented,{progress:event=>events.push({...event,atMs:Math.round(performance.now()-start)})}));
+      console.log(JSON.stringify({event:"cacheProfile",label,ms:run.ms,stats:run.value.stats,phases:events,storage:operations}));
+      return run;
+    }
+    const first=cacheRun("first"),warm=cacheRun("unchanged");
     if(first.value.graph.snapshot.id!==graph.snapshot.id||warm.value.graph.snapshot.id!==graph.snapshot.id)throw new Error("Cold/cache equivalence failed");
     writeFileSync(join(workspace,"ts","m00000.ts"),"export function run_00000(n:number):number{return n+2;}\n");
-    const edit=timed(()=>indexWithCache(workspace,store)),full=timed(()=>indexWorkspace(workspace));
+    const edit=cacheRun("one-ts-edit"),full=timed(()=>indexWorkspace(workspace));
     if(edit.value.graph.snapshot.id!==full.value.snapshot.id)throw new Error("Edited/full equivalence failed");
     console.log(JSON.stringify({event:"cache",firstMs:first.ms,warmMs:warm.ms,editMs:edit.ms,fullMs:full.ms,reused:warm.value.stats.reused,editReused:edit.value.stats.reused,equivalent:true,driverPeakMiB:peak()}));
   }

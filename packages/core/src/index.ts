@@ -117,9 +117,10 @@ export function indexWorkspace(path:string,limits:Partial<Limits>={},progress?:(
   progress?.({phase:"discovery"});
   return indexDiscovery(discover(path,limits),limits,undefined,false,progress).graph;
 }
-export function indexWithCache(path:string,cache:SnapshotCache,options:{full?:boolean;limits?:Partial<Limits>}={}){
+export function indexWithCache(path:string,cache:SnapshotCache,options:{full?:boolean;limits?:Partial<Limits>;progress?:(event:IndexProgress)=>void}={}){
   const limits=options.limits??{};
-  const {graph,stats,parts,fingerprint}=indexDiscovery(discover(path,limits),limits,cache,options.full??false,undefined,true);
+  options.progress?.({phase:"discovery"});
+  const {graph,stats,parts,fingerprint}=indexDiscovery(discover(path,limits),limits,cache,options.full??false,options.progress,true);
   if(stats.snapshotReused)return {graph,stats};
   if(graph.snapshot.status==="complete"){
     const canonical=cache.publish(graph,parts,fingerprint);stats.published=true;return {graph:canonical,stats};
