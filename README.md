@@ -12,7 +12,7 @@ Explorador visual de fluxos de execução potenciais para JavaScript, TypeScript
 
 </div>
 
-> Especificação v0.1 aprovada. Fundação concluída; índice estático JS/TS/Python experimental disponível via CLI. CFG local experimental disponível nas três linguagens; interface visual ainda não disponível. Diagramas conceituais.
+> Preview local: análise estática JS/TS/Python, CLI, interface web, CFG, evidências, SQLite, reindexação e exportação disponíveis. V1 ainda sujeita aos gates de qualidade e distribuição.
 
 ## Por quê?
 
@@ -75,6 +75,10 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 - Fluxos focados e expansíveis, não uma parede de nós.
 - Análise reproduzível, incremental, extensível e local.
 - Falhas parciais não invalidam o índice inteiro.
+
+## Instalação do candidato privado
+
+Consulte [distribuição Windows/Linux](docs/26-distribution.md) para gerar, instalar e validar o ZIP pré-compilado, sem build no destino. Licença e distribuição pública ainda dependem de aprovação.
 
 ## Desenvolvimento — índice estático experimental
 
