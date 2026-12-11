@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-VERSION = "py-0.4"
+VERSION = "py-0.5"
 MAX_INPUT = 128 * 1024 * 1024
 MAX_NODES = 1_000_000
 MAX_FILE_NODES = 100_000
@@ -329,6 +329,63 @@ class Resolver:
                 parts = name.split(".")
                 self.namespaces.update(".".join(parts[:i]) for i in range(1, len(parts)))
 
+    def normalize_overloads(self, file):
+        """Only adjacent module-level typing overload stubs plus one implementation.
+
+        Keep declarations in the graph but do not treat stubs as callable bodies.
+        Reject ambiguous imports, conditional definitions, reassignment, decorators
+        on the implementation and local modules named typing/typing_extensions.
+        """
+        root = file.root
+        if root.dynamic or file.source["parseStatus"] != "parsed":
+            return
+        imports = {}
+        for stmt in file.tree.body:
+            if isinstance(stmt, ast.Import):
+                for item in stmt.names:
+                    if item.name in ("typing", "typing_extensions"):
+                        imports[item.asname or item.name] = stmt.lineno
+            elif isinstance(stmt, ast.ImportFrom) and not stmt.level and stmt.module in ("typing", "typing_extensions"):
+                for item in stmt.names:
+                    if item.name == "overload":
+                        imports[item.asname or item.name] = stmt.lineno
+
+        def is_stub(node):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or len(node.decorator_list) != 1:
+                return False
+            decorator = node.decorator_list[0]
+            base = decorator.value if isinstance(decorator, ast.Attribute) else decorator
+            if not isinstance(base, ast.Name) or imports.get(base.id, node.lineno) >= node.lineno:
+                return False
+            if self.imported_api(decorator, root) not in ("typing.overload", "typing_extensions.overload"):
+                return False
+            return len(node.body) == 1 and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant) and node.body[0].value.value is Ellipsis
+
+        body = file.tree.body
+        i = 0
+        while i < len(body):
+            first = body[i]
+            if not is_stub(first):
+                i += 1
+                continue
+            j = i + 1
+            while j < len(body) and is_stub(body[j]) and body[j].name == first.name and type(body[j]) is type(first):
+                j += 1
+            impl = body[j] if j < len(body) else None
+            if isinstance(impl, type(first)) and impl.name == first.name and not impl.decorator_list:
+                expected = [file.scopes[n] for n in body[i:j+1]]
+                actual = root.bindings.get(first.name, [])
+                if (len(actual) == len(expected) and all(kind == "symbol" and value is scope
+                        for (kind, value, _), scope in zip(actual, expected))
+                        and not actual[-1][2]):
+                    for stub in expected[:-1]:
+                        stub.symbol["attributes"]["declarationOnly"] = True
+                    expected[-1].symbol["attributes"]["overloadImplementation"] = True
+                    root.bindings[first.name] = [("symbol", expected[-1], True)]
+                i = j + 1
+            else:
+                i = j
+
     def module(self, name):
         candidates = self.modules.get(name, [])
         if len(candidates) == 1:
@@ -608,7 +665,9 @@ class Resolver:
                     symbol = init.value.symbol if init and init.kind == "symbol" else symbol
                     target.inferred = True
                 state = "inferred" if target.inferred or file.source["parseStatus"] != "parsed" or target.value.file.source["parseStatus"] != "parsed" else "resolved"
-                file.edge(node, scope.symbol, symbol, kind, state, "A-05", "Static binding; runtime dispatch not proven")
+                overloaded = target.value.symbol["attributes"].get("overloadImplementation", False)
+                file.edge(node, scope.symbol, symbol, kind, state, "A-20" if overloaded else "A-05",
+                          "Unique implementation following verified typing overload declarations" if overloaded else "Static binding; runtime dispatch not proven")
             else:
                 external = self.external(node.func, scope)
                 symbol = file.boundary(expression(node.func), "Imported outside index" if external else "No unique static callable", external)
@@ -1008,6 +1067,8 @@ def analyze(inputs):
                                 "message": "Python syntax, encoding or nesting unsupported", "recoverable": True})
     resolver = Resolver(files)
     for file in files:
+        resolver.normalize_overloads(file)
+    for file in files:
         before = len(file.edges)
         before_diag = len(file.diagnostics)
         try:
@@ -1036,7 +1097,7 @@ def analyze(inputs):
         for scope in file.scopes.values():
             if not isinstance(scope.node, FUNCTIONS):
                 continue
-            if file.source["parseStatus"] != "parsed":
+            if file.source["parseStatus"] != "parsed" or scope.symbol["attributes"].get("declarationOnly"):
                 scope.symbol["attributes"]["cfgStatus"] = "unavailable"
                 continue
             try:

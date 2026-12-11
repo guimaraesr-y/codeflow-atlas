@@ -464,3 +464,58 @@ test("canonical root in OS temporary directory keeps discovery and source identi
   assert.equal(d.files.length,1);
   assert.equal(readIndexedSource(root,d.files[0]!.source),"export function sample(){}");
 });
+
+test("Python overload declarations identify unique concrete implementation across imports and recursion",t=>{
+  const p=temp(t);
+  writeFileSync(join(p,"lib.py"),[
+    "import typing as t",
+    "@t.overload",
+    "def wrap(v: int) -> int: ...",
+    "@t.overload",
+    "def wrap(v: str) -> str: ...",
+    "def wrap(v):",
+    "    def inner():",
+    "        return wrap(v)",
+    "    return inner"
+  ].join("\n"));
+  writeFileSync(join(p,"caller.py"),"from lib import wrap\ndef run(): return wrap(1)\n");
+  const g=indexWorkspace(p),defs=g.symbols.filter(s=>s.name==="wrap");
+  assert.equal(g.snapshot.status,"complete",JSON.stringify(g.diagnostics));
+  assert.equal(defs.length,3);
+  assert.equal(defs.filter(s=>s.attributes.declarationOnly===true).length,2);
+  const impl=defs.find(s=>s.attributes.overloadImplementation===true)!;
+  assert.equal(impl.span.start.line,6);
+  assert.equal(g.edges.filter(e=>e.toId===impl.id&&e.kind==="calls"&&e.resolution==="inferred"&&e.evidence[0]?.ruleId==="A-20").length,2);
+  assert.ok(defs.filter(s=>s.attributes.declarationOnly===true).every(s=>!g.controls.some(c=>c.ownerSymbolId===s.id)));
+});
+test("Python overload selection refuses shadowed imports, intervening statements and writes",t=>{
+  const p=temp(t);
+  writeFileSync(join(p,"shadow.py"),[
+    "from typing import overload",
+    "overload=other",
+    "@overload",
+    "def f(v): ...",
+    "def f(v): return v",
+    "def run(): return f(1)"
+  ].join("\n"));
+  writeFileSync(join(p,"gap.py"),[
+    "from typing import overload as ov",
+    "@ov",
+    "def f(v): ...",
+    "x=1",
+    "def f(v): return v",
+    "def run(): return f(1)"
+  ].join("\n"));
+  writeFileSync(join(p,"write.py"),[
+    "from typing import overload",
+    "@overload",
+    "def f(v): ...",
+    "def f(v): return v",
+    "f=other",
+    "def run(): return f(1)"
+  ].join("\n"));
+  const g=indexWorkspace(p);
+  assert.equal(g.snapshot.status,"complete");
+  assert.equal(g.symbols.filter(s=>s.attributes.overloadImplementation===true).length,0);
+  assert.ok(g.edges.filter(e=>e.kind==="calls"&&g.symbols.some(s=>s.id===e.fromId&&s.name==="run")).every(e=>e.resolution==="unresolved"));
+});
