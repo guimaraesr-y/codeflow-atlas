@@ -35,3 +35,5 @@
 - Cycle 9c: selective Python reanalysis for unchanged import-independent files, verified prior partition identity, AST/global budget checks, full fallback and reproducible selective benchmark; index-0.14.
 
 - Cycle 9d: reuse unchanged Python namespace/import components on stable module inventory; transitive and cyclic dependencies, topology changes and conservative add/delete fallback; index-0.15.
+
+- Cycle 9e: initial selective TypeScript component reuse for plain explicit modules without project config; static relative imports/reexports, shared boundary merge, full fallback for unsupported shapes; index-0.16.

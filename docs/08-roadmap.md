@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: PRs #1-56 integrados (3ddd2ac); ciclo 9d: reuso de componentes Python por namespaces/imports com inventario estavel e fallback conservador. Pendentes: granularidade Python para inventario alterado, componentes TS, meta 3s/10k, mixins, oracle >=200 sites por linguagem incluindo TypeScript real, auditorias manual e final. Distribuição adiada.
+- Implementação: PRs #1-57 integrados (7d4e328); ciclo 9e: reuso inicial de componentes TS sem configuracao, modulos explicitos e imports relativos resolvidos; fallback integral fora do recorte. Pendentes: granularidade Python para inventario alterado, componentes JS/TS com projetos/configs, meta 3s/10k, mixins, oracle >=200 sites por linguagem incluindo TypeScript real, auditorias manual e final. Distribuição adiada.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.

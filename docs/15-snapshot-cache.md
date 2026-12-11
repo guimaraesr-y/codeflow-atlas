@@ -60,3 +60,9 @@ Escopo limitado: componentes conectados sao reanalisados juntos, namespaces gran
 ## 9d - Componentes Python com inventario estavel
 
 Com o mesmo conjunto de IDs/caminhos, o worker agrupa arquivos por namespaces de topo e imports estaticos (inclusive aninhados, relativos, aliases src e nomes externos). Componentes sem fontes alteradas podem ser reaproveitados integralmente; arquivos sem nome de modulo ficam na analise corrente junto com seu componente. A selecao usa AST atual, nao apenas arestas resolvidas anteriores. A verificacao de endpoints/evidencias, limites globais e fallback integral permanecem. Adicao, remocao e rename conservam o algoritmo 9c. Namespaces compartilhados podem formar componentes grandes; ainda nao ha garantia de 3s/10k. index-0.15 invalida fingerprints anteriores.
+
+## 9e - Componentes TypeScript fechados
+
+Recorte inicial: inventario identico, sem JSON de configuracao, somente arquivos .ts nao declarativos, modulos externos explicitos, imports/reexports relativos resolvidos pelo mesmo resolver virtual. AST atual agrupa componentes; scripts globais, namespaces/augmentations, imports dinamicos/require/import types, diretivas de referencia, JSDoc, imports externos ou nao resolvidos e excesso de AST forcam analise integral. JS, TSX, declaracoes .d.ts e projetos configurados ainda nao usam este atalho. O pai exige chave anterior reconstruida, valida fatos e endpoints/evidencias, deduplica boundaries TS identicos e verifica limites globais antes da publicacao. tsFilesReused conta fontes omitidas. Sem mudanca de schema; index-0.16.
+
+A prova de elegibilidade de todo o inventario tambem e feita na primeira analise com cache. A chave da particao inclui marcador ts-closed-world-v1 apenas se comprovado. Reuso seletivo exige esse marcador anterior; remover uma declaracao global ou import inseguro nao autoriza reaproveitar fatos de uma particao anterior nao comprovada. O lookup exato aceita as duas variantes da chave.

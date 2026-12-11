@@ -41,3 +41,7 @@ node benchmarks/python-selective.mjs 1000: H4RYAN Windows Node 22.23.2/Python 3.
 ## 9d - Reuso de componentes Python
 
 H4RYAN Windows Node 22.23.2/Python 3.13.6, mesmo benchmark seletivo de 1000 fontes, uma execucao. Primeira publicacao 2637.77 ms; edicao isolada 1497.81 ms vs full sem cache 2192.20 ms (999/1000 reaproveitados); edicao conectada 1565.19 ms vs full 2247.58 ms (900/1000 reaproveitados). IDs de snapshot equivalentes. Comparacao controlada de caminhos distintos, nao p95, nem prova de ganho entre versoes. Meta 3s/10k ainda aberta.
+
+## 9e - Reuso de componentes TypeScript
+
+H4RYAN Windows Node 22.23.2/Python 3.13.6, node benchmarks/scale.mjs 10000 1 --cache. 994000 LOC, 10000/10000 parsed, 20000 simbolos, 68000 edges, 50000 controls, zero diagnosticos. Cold 20659.86 ms, primeira publicacao 22852.36 ms, unchanged 6074.32 ms, uma edicao TS 11650.14 ms, full apos edicao 20271.22 ms, snapshots equivalentes. 4990/5000 TS reaproveitados, particao Python retida integralmente. Discovery/fingerprint 4693 ms, TS 2860 ms, Python 704 ms, integracao 95 ms, validacao/montagem 1332 ms, publicacao 1965.97 ms. Driver peak 1739.28 MiB na sequencia inteira, nao agregado. Uma execucao sintetica, sem inferencia estatistica entre versoes; meta 3s/10k continua aberta.
