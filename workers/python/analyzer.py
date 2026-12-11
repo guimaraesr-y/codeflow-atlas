@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-VERSION = "py-0.5"
+VERSION = "py-0.6"
 MAX_INPUT = 128 * 1024 * 1024
 MAX_NODES = 1_000_000
 MAX_FILE_NODES = 100_000
