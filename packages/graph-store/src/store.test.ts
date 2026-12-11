@@ -397,7 +397,7 @@ test("Python selective planner conservatively retains namespace, src alias and n
     indexWithCache(workspace,store);
     writeFileSync(join(workspace,"other.py"),"def g(): return 3");
     const edit=indexWithCache(workspace,store);
-    assert.equal(edit.stats.pythonFilesReused,1);
+    assert.equal(edit.stats.pythonFilesReused,4);
     assert.deepEqual(normalized(edit.graph),normalized(indexWorkspace(workspace)));
     writeFileSync(join(workspace,"consumer.py"),"def go():\n    import pkg.b\n    return pkg.b.b()");
     const added=indexWithCache(workspace,store);
@@ -428,5 +428,33 @@ test("Python selective indexing rechecks external provenance when a local namesp
     const deleted=indexWithCache(workspace,store);
     assert.equal(deleted.stats.pythonFilesReused,1);
     assert.deepEqual(normalized(deleted.graph),normalized(first));
+  }finally{store.close();}
+});
+
+test("Python connected reuse closes over transitive imports, cycles and changed topology",t=>{
+  const {workspace,cache}=setup(t);
+  for(const [file,source] of [
+    ["a.py","from b import b\ndef a(): return b()"],
+    ["b.py","from c import c\ndef b(): return c()"],
+    ["c.py","def c(): return 1"],
+    ["x.py","from y import y\ndef x(): return y()"],
+    ["y.py","from x import x\ndef y(): return 2"],
+    ["free.py","def free(): return 3"],
+  ])writeFileSync(join(workspace,file!),source!);
+  const store=new GraphStore(workspace,cache);
+  try{
+    indexWithCache(workspace,store);
+    writeFileSync(join(workspace,"c.py"),"def c(): return 4");
+    const first=indexWithCache(workspace,store);
+    assert.equal(first.stats.pythonFilesReused,3);
+    assert.deepEqual(normalized(first.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,"c.py"),"from x import x\ndef c(): return x()");
+    const joined=indexWithCache(workspace,store);
+    assert.equal(joined.stats.pythonFilesReused,1);
+    assert.deepEqual(normalized(joined.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,"c.py"),"def c(): return 5");
+    const split=indexWithCache(workspace,store);
+    assert.equal(split.stats.pythonFilesReused,3);
+    assert.deepEqual(normalized(split.graph),normalized(indexWorkspace(workspace)));
   }finally{store.close();}
 });

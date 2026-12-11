@@ -10,14 +10,14 @@ const defaults:WorkerBudget={timeoutMs:120000,maxInputBytes:128*1024*1024,maxOut
 export class WorkerFailure extends Error {
   constructor(readonly code:string){super(code);}
 }
-function runWorker(files:AnalyzerInput[],configs:Map<string,string>,overrides:Partial<WorkerBudget>,language:"ts"|"python",reuseFiles?:string[]):{facts:Facts;reusedFiles:string[]} {
+function runWorker(files:AnalyzerInput[],configs:Map<string,string>,overrides:Partial<WorkerBudget>,language:"ts"|"python",reuseFiles?:string[],reuseConnected=false):{facts:Facts;reusedFiles:string[]} {
   const b={...defaults,...overrides};
   for(const n of Object.values(b))if(!Number.isSafeInteger(n)||n<1)throw new WorkerFailure("WORKER_BUDGET_INVALID");
   let estimate=0;
   for(const f of files)estimate+=f.source.size+1024;
   for(const [p,c] of configs)estimate+=Buffer.byteLength(p)+Buffer.byteLength(c);
   if(estimate>b.maxInputBytes)throw new WorkerFailure("WORKER_INPUT_LIMIT");
-  const input=JSON.stringify({protocolVersion:1,files,configs:[...configs],...(reuseFiles?{reuseFiles}:{})});
+  const input=JSON.stringify({protocolVersion:1,files,configs:[...configs],...(reuseFiles?{reuseFiles,reuseConnected}:{})});
   if(Buffer.byteLength(input)>b.maxInputBytes)throw new WorkerFailure("WORKER_INPUT_LIMIT");
   let executable=process.execPath;
   let args=["--max-old-space-size="+b.heapMiB,fileURLToPath(new URL("./ts-worker.js",import.meta.url))];
@@ -51,6 +51,6 @@ export function runPythonWorker(files:AnalyzerInput[],overrides:Partial<WorkerBu
   return runWorker(files,new Map(),overrides,"python").facts;
 }
 
-export function runSelectivePythonWorker(files:AnalyzerInput[],reuseFiles:string[]){
-  return runWorker(files,new Map(),{},"python",reuseFiles);
+export function runSelectivePythonWorker(files:AnalyzerInput[],reuseFiles:string[],reuseConnected=false){
+  return runWorker(files,new Map(),{},"python",reuseFiles,reuseConnected);
 }

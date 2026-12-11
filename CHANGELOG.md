@@ -33,3 +33,5 @@
 - Cycles 9a-9b: transactional retained partition receipts and Python cache keys independent of project JSON; full snapshot/integration recomputation and discovery guards retained.
 
 - Cycle 9c: selective Python reanalysis for unchanged import-independent files, verified prior partition identity, AST/global budget checks, full fallback and reproducible selective benchmark; index-0.14.
+
+- Cycle 9d: reuse unchanged Python namespace/import components on stable module inventory; transitive and cyclic dependencies, topology changes and conservative add/delete fallback; index-0.15.

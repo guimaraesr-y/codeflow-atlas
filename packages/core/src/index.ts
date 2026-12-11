@@ -7,7 +7,7 @@ import {linkHTTP} from "./integrations.js";
 export {discover,readIndexedSource} from "./discovery.js";
 export {findPython} from "./python-runtime.js";
 
-const version="index-0.14";
+const version="index-0.15";
 type Partition="ts"|"python";
 export interface PartitionReader {
   rootKey:string;
@@ -50,7 +50,10 @@ function reusePython(files:InputFile[],prior:Facts):{facts:Facts;count:number}|u
   const candidates=files.filter(f=>known.get(f.source.fileId)?.contentHash===f.source.contentHash&&
     known.get(f.source.fileId)?.relativePath===f.source.relativePath).map(f=>f.source.fileId);
   if(!candidates.length)return undefined;
-  const result=runSelectivePythonWorker(files,candidates);
+  // Connected reuse is allowed only when the module inventory is unchanged.
+  // Add/delete/rename retain the previous, stricter isolated-file planner.
+  const sameInventory=files.length===known.size&&files.every(f=>known.get(f.source.fileId)?.relativePath===f.source.relativePath);
+  const result=runSelectivePythonWorker(files,candidates,sameInventory);
   const omitted=new Set(result.reusedFiles);
   if(!omitted.size)return {facts:verified(result.facts,files),count:0};
   const fresh=verified(result.facts,files.filter(f=>!omitted.has(f.source.fileId)));

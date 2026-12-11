@@ -1137,11 +1137,11 @@ def analyze(inputs):
             "controls": controls, "edges": list(edges.values()) + control_edges, "diagnostics": diagnostics}
 
 
-def isolated_reuse(inputs, requested):
+def isolated_reuse(inputs, requested, connected=False):
     """Conservative partition: keep importers and every related top namespace.
 
-    Reuse only unchanged files with no imports (including nested imports),
-    whose module names cannot be reached by any statically indexed import.
+    With unchanged module inventory, close over import and namespace components.
+    Otherwise retain only import-free files outside referenced namespaces.
     A failed parse or global AST budget forces ordinary full analysis.
     """
     if not requested or len(inputs) > 50000:
@@ -1167,20 +1167,45 @@ def isolated_reuse(inputs, requested):
             total += count
             names, _ = module_names(source["relativePath"])
             tops = {name.split(".")[0] for name in names}
+            targets = set()
+            for node in imports:
+                if isinstance(node, ast.Import):
+                    targets.update(alias.name.split(".")[0] for alias in node.names)
+                elif node.module:
+                    targets.add(node.module.split(".")[0])
+                # Relative imports stay in the importer's top namespace.
             if imports:
-                referenced.update(tops)
-                for node in imports:
-                    if isinstance(node, ast.Import):
-                        referenced.update(alias.name.split(".")[0] for alias in node.names)
-                    elif node.module:
-                        referenced.add(node.module.split(".")[0])
-                    # Relative import resolution is confined to the importer's
-                    # own top namespaces (including the src-layout alias).
-            rows.append((source["fileId"], tops, bool(imports)))
+                referenced.update(tops | targets)
+            rows.append((source["fileId"], tops, bool(imports), targets))
     except (SyntaxError, ValueError, RecursionError, UnicodeError):
         return []
-    return [file_id for file_id, tops, imports in rows
-            if file_id in requested and tops and not imports and tops.isdisjoint(referenced)]
+    if not connected:
+        return [file_id for file_id, tops, imports, _ in rows
+                if file_id in requested and tops and not imports and tops.isdisjoint(referenced)]
+
+    # Namespace-level union-find, not just previously resolved graph edges:
+    # unresolved imports, duplicate modules, relative imports and src aliases
+    # must invalidate together. External import names also join conservatively.
+    parents = {}
+
+    def root(key):
+        parents.setdefault(key, key)
+        while parents[key] != key:
+            parents[key] = parents[parents[key]]
+            key = parents[key]
+        return key
+
+    for file_id, tops, _, targets in rows:
+        file_key = ("file", file_id)
+        for name in tops | targets:
+            parents[root(("namespace", name))] = root(file_key)
+        root(file_key)
+
+    # Unnameable paths stay fresh, as do their transitive import cohorts.
+    dirty = {root(("file", file_id)) for file_id, tops, _, _ in rows
+             if file_id not in requested or not tops}
+    return [file_id for file_id, _, _, _ in rows
+            if root(("file", file_id)) not in dirty]
 
 
 def main():
@@ -1199,7 +1224,10 @@ def main():
     requested = req.get("reuseFiles", [])
     if not isinstance(requested, list) or len(requested) > 50000 or any(not isinstance(x, str) for x in requested):
         raise ValueError("reuse protocol")
-    reuse = isolated_reuse(req["files"], requested)
+    connected = req.get("reuseConnected", False)
+    if not isinstance(connected, bool):
+        raise ValueError("reuse protocol")
+    reuse = isolated_reuse(req["files"], requested, connected)
     # Avoid a second parser pass on ordinary requests.
     omitted = set(reuse)
     result = {"protocolVersion": 1, "facts": analyze([item for item in req["files"] if item["source"]["fileId"] not in omitted]),

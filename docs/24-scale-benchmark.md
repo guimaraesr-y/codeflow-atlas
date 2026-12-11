@@ -37,3 +37,7 @@ H4RYAN Windows, Node 22.23.2/Python 3.13.6, 10k/994k LOC, uma execucao. 10.000/1
 ## 9c - Benchmark seletivo Python
 
 node benchmarks/python-selective.mjs 1000: H4RYAN Windows Node 22.23.2/Python 3.13.6, uma execucao sintetica favoravel com 900 arquivos isolados e 100 arquivos em namespace conectado. Primeira publicacao 2.680,88 ms. Edicao isolada: 1.528,76 ms versus full sem cache 2.170,82 ms, 899/1000 arquivos reaproveitados. Edicao no namespace conectado: 1.502,75 ms versus full 2.135,55 ms, 900/1000 reaproveitados. IDs de snapshot identicos aos full correspondentes. Comparacao de caminhos distintos (full sem publicacao), nao mediana/p95 nem ganho estatistico. Nao extrapolar para monorepos densamente conectados ou meta 3s/10k.
+
+## 9d - Reuso de componentes Python
+
+H4RYAN Windows Node 22.23.2/Python 3.13.6, mesmo benchmark seletivo de 1000 fontes, uma execucao. Primeira publicacao 2637.77 ms; edicao isolada 1497.81 ms vs full sem cache 2192.20 ms (999/1000 reaproveitados); edicao conectada 1565.19 ms vs full 2247.58 ms (900/1000 reaproveitados). IDs de snapshot equivalentes. Comparacao controlada de caminhos distintos, nao p95, nem prova de ganho entre versoes. Meta 3s/10k ainda aberta.
