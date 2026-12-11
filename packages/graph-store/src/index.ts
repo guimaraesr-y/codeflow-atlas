@@ -2,7 +2,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,randomUUID} from "node:crypto";
 import {lstatSync,realpathSync,openSync,closeSync,constants} from "node:fs";
 import {resolve,relative,isAbsolute,sep,join} from "node:path";
-import {Graph,PortableView,type StoredView,WorkspacePreferences,defaultPreferences} from "@codeflow/contracts";
+import {Graph,PortableView,type StoredView,WorkspacePreferences,defaultPreferences,IndexPartition} from "@codeflow/contracts";
 
 const version=2, maxBytes=128*1024*1024, maxViewBytes=24*1024, retention=3;
 const hash=(s:string)=>createHash("sha256").update(s).digest("hex");
@@ -31,11 +31,15 @@ function encode(value:unknown):Payload{
   if(Buffer.byteLength(body)>maxBytes)throw new Error("Cache payload limit");
   return {body,digest:hash(body)};
 }
-function decode(row:unknown,limit=maxBytes):unknown{
+function checkedPayload(row:unknown,limit=maxBytes):Payload|undefined{
   if(!row)return undefined;
   const r=row as Payload;
   if(typeof r.body!=="string"||Buffer.byteLength(r.body)>limit||hash(r.body)!==r.digest)throw new Error("Cache integrity check failed");
-  return JSON.parse(r.body);
+  return r;
+}
+function decode(row:unknown,limit=maxBytes):unknown{
+  const payload=checkedPayload(row,limit);
+  return payload?JSON.parse(payload.body):undefined;
 }
 export type Partition="ts"|"python";
 export class GraphStore{
@@ -86,8 +90,15 @@ export class GraphStore{
       }
     }catch(e){db.close();throw e;}
   }
+  private partitionPayload(language:Partition,key:string){
+    return checkedPayload(this.db.prepare("SELECT CASE WHEN length(CAST(body AS BLOB))<=? THEN body ELSE NULL END AS body,digest FROM partitions WHERE language=? AND cache_key=?").get(maxBytes,language,key));
+  }
+  readPartitionEntry(language:Partition,key:string){
+    const payload=this.partitionPayload(language,key);
+    return payload?{facts:JSON.parse(payload.body) as unknown,digest:payload.digest}:undefined;
+  }
   readPartition(language:Partition,key:string):unknown{
-    return decode(this.db.prepare("SELECT CASE WHEN length(CAST(body AS BLOB))<=? THEN body ELSE NULL END AS body,digest FROM partitions WHERE language=? AND cache_key=?").get(maxBytes,language,key));
+    return this.readPartitionEntry(language,key)?.facts;
   }
   readIndex(fingerprint:string):Graph|undefined{
     // Atomically read marker + referenced payload in one statement; never
@@ -98,15 +109,23 @@ export class GraphStore{
     if(graph.snapshot.id!==row.id||graph.snapshot.status!=="complete")throw new Error("Invalid cached index");
     return graph;
   }
-  publish(graph:Graph,parts?:{language:Partition;key:string;facts:unknown}[],fingerprint?:string){
+  publish(graph:Graph,parts?:IndexPartition[],fingerprint?:string){
     if(fingerprint!==undefined&&(!parts||!/^[0-9a-f]{64}$/.test(fingerprint)))throw new Error("Invalid index fingerprint");
     const parsed=Graph.parse(graph);
     if(parsed.snapshot.status!=="complete")throw new Error("Only complete snapshots can be published");
-    const snapshot=encode(parsed),encoded=parts?.map(p=>({...p,...encode(p.facts)}));
+    const partitionInputs=parts?.map(p=>IndexPartition.parse(p));
+    if(partitionInputs&&(partitionInputs.length>2||new Set(partitionInputs.map(p=>p.language)).size!==partitionInputs.length))throw new Error("Duplicate partitions");
+    const snapshot=encode(parsed),encoded=partitionInputs?.map(p=>"retainedDigest" in p?p:{...p,...encode(p.facts)});
     const db=this.db;
     let canonical=parsed;
     db.exec("BEGIN IMMEDIATE");
     try{
+      // Verify retained rows before changing any state. A concurrent writer may
+      // have replaced the partition between preparation and publication.
+      for(const p of encoded??[])if("retainedDigest" in p){
+        const payload=this.partitionPayload(p.language,p.key);
+        if(!payload||payload.digest!==p.retainedDigest)throw new Error("Prepared partition changed");
+      }
       const existing=db.prepare("SELECT CASE WHEN length(CAST(body AS BLOB))<=? THEN body ELSE NULL END AS body,digest FROM snapshots WHERE id=?").get(maxBytes,parsed.snapshot.id);
       if(existing){
         const old=Graph.parse(decode(existing));
@@ -117,7 +136,7 @@ export class GraphStore{
       if(encoded){
       for(const language of ["ts","python"] as const)
         if(!encoded.some(p=>p.language===language))db.prepare("DELETE FROM partitions WHERE language=?").run(language);
-      for(const p of encoded)db.prepare("INSERT INTO partitions VALUES (?,?,?,?) ON CONFLICT(language) DO UPDATE SET cache_key=excluded.cache_key,body=excluded.body,digest=excluded.digest WHERE partitions.cache_key<>excluded.cache_key OR partitions.digest<>excluded.digest").run(p.language,p.key,p.body,p.digest);
+      for(const p of encoded)if(!("retainedDigest" in p))db.prepare("INSERT INTO partitions VALUES (?,?,?,?) ON CONFLICT(language) DO UPDATE SET cache_key=excluded.cache_key,body=excluded.body,digest=excluded.digest WHERE partitions.cache_key<>excluded.cache_key OR partitions.digest<>excluded.digest").run(p.language,p.key,p.body,p.digest);
       }
       db.prepare("INSERT INTO metadata VALUES ('latest',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(parsed.snapshot.id);
       if(fingerprint!==undefined)db.prepare("INSERT INTO metadata VALUES ('index:fingerprint:v1',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(fingerprint+":"+parsed.snapshot.id);

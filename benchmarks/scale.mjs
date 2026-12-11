@@ -59,7 +59,11 @@ try{
       const instrumented={rootKey:store.rootKey,
         readIndex:key=>measure("readIndex",()=>store.readIndex(key)),
         readPartition:(language,key)=>measure("readPartition:"+language,()=>store.readPartition(language,key)),
-        publish:(graph,parts,fingerprint)=>measure("publish",()=>store.publish(graph,parts,fingerprint))};
+        readPartitionEntry:(language,key)=>measure("readPartitionEntry:"+language,()=>store.readPartitionEntry(language,key)),
+        publish:(graph,parts,fingerprint)=>{
+          console.log(JSON.stringify({event:"partitionPublication",label,retained:parts.filter(p=>"retainedDigest" in p).map(p=>p.language),materialized:parts.filter(p=>"facts" in p).map(p=>p.language)}));
+          return measure("publish",()=>store.publish(graph,parts,fingerprint));
+        }};
       const run=timed(()=>indexWithCache(workspace,instrumented,{progress:event=>events.push({...event,atMs:Math.round(performance.now()-start)})}));
       console.log(JSON.stringify({event:"cacheProfile",label,ms:run.ms,stats:run.value.stats,phases:events,storage:operations}));
       return run;

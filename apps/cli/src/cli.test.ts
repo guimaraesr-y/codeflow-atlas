@@ -120,6 +120,9 @@ test("cached reindex stages partitions without publication and commits only on e
     const staged=await prepareReindexWorkspace(root,cache);
     assert.equal(staged.graph.snapshot.id,indexWorkspace(root).snapshot.id);
     assert.equal(staged.parts?.length,2);assert.deepEqual(store.latest(),before);
+    const retained=staged.parts!.find(p=>p.language==="python")!;
+    assert.ok("retainedDigest" in retained&&!("facts" in retained));
+    assert.ok("facts" in staged.parts!.find(p=>p.language==="ts")!);
     store.publish(staged.graph,staged.parts,staged.fingerprint);
     assert.deepEqual(indexWithCache(root,store).stats.reused,["ts","python"]);
     assert.equal(store.latest()?.snapshot.id,staged.graph.snapshot.id);

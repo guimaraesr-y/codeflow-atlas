@@ -12,6 +12,7 @@ type Partition="ts"|"python";
 export interface PartitionReader {
   rootKey:string;
   readPartition(language:Partition,key:string):unknown;
+  readPartitionEntry?(language:Partition,key:string):{facts:unknown;digest:string}|undefined;
   readIndex?(fingerprint:string):Graph|undefined;
 }
 export interface SnapshotCache extends PartitionReader {
@@ -47,7 +48,7 @@ const order=(a:string,b:string)=>a<b?-1:a>b?1:0;
 function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:PartitionReader,full=false,progress?:(event:IndexProgress)=>void,allowSnapshotReuse=false){
   if(cache&&cache.rootKey!==d.rootKey)throw new Error("Cache workspace mismatch");
   const stats:CacheStats={reused:[],analyzed:[],published:false};
-  const parts:{language:Partition;key:string;facts:Facts}[]=[];
+  const parts:IndexPartition[]=[];
   const configHash=sha(JSON.stringify({files:[...d.configs].sort(([a],[b])=>order(a,b)).map(([p,c])=>[p,sha(c)]),limits:Object.entries(limits).sort(([a],[b])=>order(a,b))}));
   const manifest=(files:InputFile[])=>files.map(f=>[f.source.relativePath,f.source.contentHash,f.source.language]).sort((a,b)=>order(a[0]!,b[0]!));
   const js=d.files.filter(f=>f.source.language!=="python"),py=d.files.filter(f=>f.source.language==="python");
@@ -78,11 +79,15 @@ function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:PartitionReade
     if(!files.length)return empty();
     const key=sha(JSON.stringify([version,d.rootKey,language,runtime,configHash,manifest(files)]));
     if(cache&&!full&&!d.partial&&runtime!=="unavailable"){
-      const raw=cache.readPartition(language,key);
+      const entry=cache.readPartitionEntry?.(language,key);
+      const raw=cache.readPartitionEntry?entry?.facts:cache.readPartition(language,key);
       if(raw!==undefined){
         const facts=verified(raw,files);
         if(facts.sources.every(s=>s.parseStatus==="parsed")&&!facts.diagnostics.length){
-          stats.reused.push(language);parts.push({language,key,facts});return facts;
+          stats.reused.push(language);
+          // The writer must recheck this exact digest inside its transaction.
+          parts.push(entry?{language,key,retainedDigest:entry.digest}:{language,key,facts});
+          return facts;
         }
       }
     }

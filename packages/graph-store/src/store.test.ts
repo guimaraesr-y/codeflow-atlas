@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {GraphStore,cacheLocation} from "./index.js";
-import {indexWithCache,indexWorkspace} from "@codeflow/core";
+import {indexWithCache,indexWorkspace,prepareIndexWithCache} from "@codeflow/core";
 function setup(t:TestContext){
   const base=mkdtempSync(join(tmpdir(),"atlas-store-")),workspace=join(base,"repo"),cache=join(base,"cache");
   mkdirSync(workspace);mkdirSync(cache);
@@ -242,5 +242,61 @@ test("cache progress reports discovery, analysis stages, and exact reuse without
     phases.length=0;
     indexWithCache(workspace,store,{progress:event=>phases.push(event.phase)});
     assert.deepEqual(phases,["discovery","typescript","python","integrations","validation"]);
+  }finally{store.close();}
+});
+
+test("prepared incremental publication retains unchanged partition by digest and equals full",t=>{
+  const {workspace,cache}=setup(t);
+  const ts=join(workspace,"a.ts"),py=join(workspace,"b.py");
+  writeFileSync(ts,"export function a(){return 1;}");
+  writeFileSync(py,"def b(): return 2");
+  const store=new GraphStore(workspace,cache);
+  try{
+    const first=indexWithCache(workspace,store).graph;
+    writeFileSync(ts,"export function a(){return 3;}");
+    const prepared=prepareIndexWithCache(workspace,store);
+    assert.deepEqual(prepared.stats.reused,["python"]);
+    assert.deepEqual(prepared.stats.analyzed,["ts"]);
+    const retained=prepared.parts.find(p=>p.language==="python")!;
+    assert.ok("retainedDigest" in retained&&/^[0-9a-f]{64}$/.test(retained.retainedDigest));
+    assert.ok(!("facts" in retained));
+    assert.ok("facts" in prepared.parts.find(p=>p.language==="ts")!);
+    assert.deepEqual(store.latest(),first);
+    const result=store.publish(prepared.graph,prepared.parts,prepared.fingerprint);
+    assert.deepEqual(normalized(result),normalized(indexWorkspace(workspace)));
+    assert.deepEqual(store.latest(),result);
+    assert.equal(indexWithCache(workspace,store).stats.snapshotReused,true);
+  }finally{store.close();}
+});
+test("retained digest rejects corruption and concurrent replacement without publishing stale snapshots",t=>{
+  const {workspace,cache}=setup(t);
+  const ts=join(workspace,"a.ts"),py=join(workspace,"b.py");
+  writeFileSync(ts,"export function a(){return 1;}");
+  writeFileSync(py,"def b(): return 2");
+  const store=new GraphStore(workspace,cache);
+  try{
+    const first=indexWithCache(workspace,store).graph;
+    writeFileSync(ts,"export function a(){return 3;}");
+    const prepared=prepareIndexWithCache(workspace,store);
+    const retained=prepared.parts.find(p=>p.language==="python")!;
+    assert.ok("retainedDigest" in retained);
+    const bad=prepared.parts.map(p=>p.language==="python"?{language:p.language,key:p.key,retainedDigest:"0".repeat(64)}:p);
+    assert.throws(()=>store.publish(prepared.graph,bad,prepared.fingerprint),/Prepared partition changed/);
+    assert.deepEqual(store.latest(),first);
+    const db=new DatabaseSync(cacheLocation(workspace,cache).path);
+    const original=db.prepare("SELECT body FROM partitions WHERE language='python'").get()!.body as string;
+    try{
+      db.exec("UPDATE partitions SET body='{}' WHERE language='python'");
+      assert.throws(()=>store.publish(prepared.graph,prepared.parts,prepared.fingerprint),/integrity/);
+      assert.deepEqual(store.latest(),first);
+    }finally{db.prepare("UPDATE partitions SET body=? WHERE language='python'").run(original);db.close();}
+    writeFileSync(py,"def b(): return 4");
+    const other=new GraphStore(workspace,cache);
+    let latest;
+    try{latest=indexWithCache(workspace,other).graph;}finally{other.close();}
+    assert.throws(()=>store.publish(prepared.graph,prepared.parts,prepared.fingerprint),/Prepared partition changed/);
+    assert.deepEqual(store.latest(),latest);
+    assert.equal(store.latest(prepared.graph.snapshot.id),undefined);
+    assert.deepEqual(normalized(latest),normalized(indexWorkspace(workspace)));
   }finally{store.close();}
 });
