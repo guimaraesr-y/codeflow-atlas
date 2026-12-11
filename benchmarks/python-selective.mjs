@@ -23,7 +23,7 @@ try{
   writeFileSync(join(workspace,"island_0.py"),"def run(n): return n+2\n");
   const isolated=timed(()=>indexWithCache(workspace,store)),full=timed(()=>indexWorkspace(workspace));
   assert.equal(isolated.value.graph.snapshot.id,full.value.snapshot.id);
-  assert.equal(isolated.value.stats.pythonFilesReused,size-connected-1);
+  assert.equal(isolated.value.stats.pythonFilesReused,size-1);
   writeFileSync(join(workspace,"pkg","m0.py"),"def run(n): return n+3\n");
   const linked=timed(()=>indexWithCache(workspace,store)),linkedFull=timed(()=>indexWorkspace(workspace));
   assert.equal(linked.value.graph.snapshot.id,linkedFull.value.snapshot.id);
