@@ -44,3 +44,7 @@ Testes de equivalência incremental/full, persistência entre processos, reutili
 ## 9a - Retencao transacional de particoes por digest
 
 A particao reutilizada passa pela mesma leitura limitada, SHA-256, validacao de fatos e identidade das fontes. A preparacao pode enviar somente {language,key,retainedDigest} para a publicacao, sem duplicar fatos ja contidos no grafo e no SQLite. O escritor verifica novamente o payload limitado e seu digest dentro de BEGIN IMMEDIATE; chave ausente, digest divergente ou corpo corrompido cancela a transacao, preservando o snapshot anterior. Particoes recalculadas continuam enviando fatos. Leitores sem readPartitionEntry mantem o comportamento antigo. Sem mudanca do schema SQLite, ID de snapshot ou semantica de analise. Concorrencia pode exigir nova tentativa; nao substituir uma particao concorrente com uma referencia obsoleta. Nao constitui invalidacao por arquivo.
+
+## 9b - Invalidacao por entradas efetivas de configuracao
+
+D-12 substitui a regra anterior de invalidar ambas por configuracao JSON: Python nao consome esses arquivos, portanto reaproveita fatos com fontes, raiz, runtime, versao e limites identicos. TS ainda invalida por todos os JSON descobertos (inclusive possiveis extends). O grafo final continua recalculando integracoes HTTP a partir da configuracao corrente e so publica snapshot completo. Adicao/remocao/alteracao de fontes Python invalida sua particao inteira. Testes de equivalencia full, alteracao de origem HTTP, configuracao invalida e ignore.

@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: PRs #1-51 integrados (eb54e9d); ciclos 8y-8z: overloads Python A-20 e oracle Express/Flask de 31 sites. Pendentes: mixins, TypeScript real, corpus >=200 sites por linguagem, incremental fino 3s/10k, auditoria final. Distribuição adiada.
+- Implementação: PRs #1-53 integrados (67987f1); ciclos 9a-9b: retencao de particoes por digest e chaves Python por entradas efetivas (D-12). Pendentes: invalidacao por arquivo/componente 3s/10k, mixins, oracle >=200 sites por linguagem incluindo TypeScript real, auditorias manual e final. Distribuição adiada.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.
