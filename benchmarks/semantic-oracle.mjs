@@ -25,7 +25,7 @@ for(const e of graph.edges){
     const list=edges.get(key)??[];list.push(e);edges.set(key,list);
   }
 }
-let correct=0,wrong=0,missing=0,externalCorrect=0,externalWrong=0,externalMissing=0;
+let correct=0,wrong=0,missing=0,externalCorrect=0,externalWrong=0,externalMissing=0,dynamicCorrect=0,dynamicWrong=0,dynamicMissing=0;
 const results=[];
 for(const [file,line,needle,targetFile,targetLine,kind,expected,exactEnd] of sites){
   const source=sources.get(file);assert.ok(source,file);
@@ -40,7 +40,13 @@ for(const [file,line,needle,targetFile,targetLine,kind,expected,exactEnd] of sit
   });
   const known=predictions.filter(e=>e.path&&["resolved","inferred","ambiguous"].includes(e.resolution));
   let status;
-  if(expected==="external"){
+  if(expected==="dynamic"){
+    // A runtime-selected callee must not be promoted to a unique known
+    // implementation. Current oracle requires an explicit unresolved edge.
+    if(known.length||predictions.some(p=>p.resolution==="external")){dynamicWrong++;status="dynamic-overclaimed";}
+    else if(predictions.some(p=>p.resolution==="unresolved")){dynamicCorrect++;status="dynamic-unresolved";}
+    else{dynamicMissing++;status="dynamic-missing";}
+  }else if(expected==="external"){
     if(known.length){externalWrong++;status="wrong-internal";}
     else if(predictions.some(p=>p.resolution==="external")){externalCorrect++;status="external";}
     else{externalMissing++;status="external-missing";}
@@ -53,5 +59,5 @@ for(const [file,line,needle,targetFile,targetLine,kind,expected,exactEnd] of sit
 clean();
 console.log(JSON.stringify({corpus:name,commit,annotatedSites:sites.length,internal:{correct,wrong,missing,
   precision:correct+wrong?correct/(correct+wrong):null,recall:correct/(correct+wrong+missing)},
-  external:{correct:externalCorrect,wrong:externalWrong,missing:externalMissing},results,checkoutUnchanged:true}));
-if(wrong||externalWrong)process.exitCode=4; // misses are reported, not concealed or treated as proof of accuracy
+  external:{correct:externalCorrect,wrong:externalWrong,missing:externalMissing},dynamic:{correct:dynamicCorrect,wrong:dynamicWrong,missing:dynamicMissing},results,checkoutUnchanged:true}));
+if(wrong||externalWrong||dynamicWrong||dynamicMissing)process.exitCode=4; // misses are reported, not concealed or treated as proof of accuracy

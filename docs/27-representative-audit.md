@@ -67,3 +67,18 @@ Oracle inicial: benchmarks/semantic-sites.json registra arquivo/linha/expressão
 | Flask | 4 | 0 | 1 | 2 |
 
 Recall observado: 11/12 (91,7%) e 4/5 (80%). Precisão observada 100% entre os destinos internos emitidos nessa amostra de conveniência, não estimativa estatística do corpus inteiro. Faltas específicas: new View em lib/application.js:552 e stream_with_context(gen) em src/flask/helpers.py:110. 20 sites totais, sem TS representativo, longe dos 200 por linguagem; não certifica Q-02. Externos são classificados por proveniência, não por implementação. O oracle reporta faltas e sai com 4 para destinos internos errados/ambíguos ou externos erradamente internos. Checkouts permanecem limpos. Não instalar/executar código alvo.
+
+## 8y–8z — Overloads Python e oracle ampliado
+
+A-20 identifica grupos adjacentes de overloads de nível de módulo, com decorator literal importado de typing/typing_extensions externo ao índice, corpo Ellipsis, mesmo nome/tipo sync/async e implementação concreta única sem decorator. Atribuições, import sombreado, gaps, escapes/mutações explícitas do alias do módulo e escopo dinâmico bloqueiam a seleção. Mantém símbolos de assinatura com declarationOnly e sem CFG, seleciona implementação inferred. Não modela overloads de classe, decorators arbitrários, monkeypatch entre módulos ou resolução por argumentos. py-0.5/index-0.12; invalida cache de versões anteriores.
+
+A revisão manual corrigiu uma expectativa do oracle anterior: Express lib/application.js:552 usa new View, mas o binding local vem de this.get('view') (linha 550); a configuração padrão é registrada na linha 134 e pode ser substituída. Não há alvo único provado. A nova categoria dynamic exige boundary unresolved explícita; um alvo interno único nesse site seria sobreinterpretação. Construtor CommonJS direto tem teste separado.
+
+A amostra passou de 20 para 31 sites, adicionando chamadas locais, método prototype já reconhecido e imports internos Python. Resultados nos mesmos commits fixados, H4RYAN Windows:
+
+| Corpus | Internos corretos | Errados | Faltas | Externos corretos | Dinâmicos corretamente não resolvidos |
+|---|---:|---:|---:|---:|---:|
+| Express | 15 | 0 | 0 | 1 | 1 |
+| Flask | 12 | 0 | 0 | 2 | 0 |
+
+31/31 classificações/destinos anotados correspondem à expectativa, incluindo stream_with_context:110 -> implementação:63. Não se trata de ganho de recall geral de Express: uma expectativa anterior foi corrigida e a amostra expandida. Amostra de conveniência, não certificação estatística; Q-02 permanece aberto (>=200 sites por linguagem e TypeScript real). Sem execução/import/instalação de código alvo. Mixins e invalidação fina ainda pendentes.

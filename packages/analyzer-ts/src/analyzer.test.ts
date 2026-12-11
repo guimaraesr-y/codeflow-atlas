@@ -400,3 +400,18 @@ test("literal shape refuses receiver writes, direct escapes, getters and spread"
   const main=g.symbols.find(s=>s.name==="main")!;
   assert.equal(g.edges.filter(e=>e.kind==="calls"&&e.fromId===main.id&&e.resolution!=="unresolved").length,0);
 });
+
+test("CommonJS constructors distinguish direct imports from runtime-configurable factories",()=>{
+  const g=analyzeTypeScript([
+    src("view.cjs","function View(name){this.name=name;} module.exports=View;","javascript"),
+    src("caller.cjs",[
+      "const View=require('./view.cjs');",
+      "function direct(){return new View('page');}",
+      "function configured(settings){const View=settings.get('view');return new View('page');}"
+    ].join("\n"),"javascript")
+  ]);
+  const view=g.symbols.find(s=>s.name==="View")!,direct=g.symbols.find(s=>s.name==="direct")!,configured=g.symbols.find(s=>s.name==="configured")!;
+  assert.ok(g.edges.some(e=>e.fromId===direct.id&&e.toId===view.id&&e.kind==="constructs"&&e.resolution==="inferred"));
+  assert.ok(g.edges.some(e=>e.fromId===configured.id&&e.kind==="constructs"&&e.resolution==="unresolved"));
+  assert.ok(!g.edges.some(e=>e.fromId===configured.id&&e.toId===view.id&&e.kind==="constructs"));
+});
