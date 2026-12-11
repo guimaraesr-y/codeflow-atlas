@@ -17,3 +17,7 @@ Decisões v0.1 sujeitas à aprovação do proprietário.
 | D-11 | Fluxo focado expansível vs grafo global | Clareza; global agregado continua possível. |
 
 Nova ADR: contexto, alternativas, decisão, tradeoffs, segurança, migração, evidência quando aplicável e status. Mudanças de objetivo, privacidade, publicação, custo ou precisão exigem aprovação explícita; ajustes dentro do escopo aprovado seguem ciclo normal.
+
+## D-12 - Cache por entradas efetivas do worker Python (9b)
+
+Status: implementado no escopo incremental aprovado, condicionado aos gates. O worker Python recebe apenas fontes Python descobertas, nao JSON de projetos. A chave antiga invalidava ambas as linguagens por qualquer configuracao JSON. Decisao: separar a chave Python com namespace python-input-v2, raiz, versao do motor, runtime, limites e manifesto de fontes (bytes/path/linguagem). TS conserva todos os JSON por causa do host virtual e extends. Fingerprint do snapshot e hash global de config continuam completos, integracoes sao recomputadas sempre que o fingerprint muda; descoberta/hash completos e verificacoes de integridade preservados. Ignorados, adicao, renomeacao, exclusao, runtime e limites continuam invalidando quando alteram entradas. --full ignora cache. Sem migracao de schema, a chave Python anterior simplesmente deixa de coincidir na proxima indexacao alterada; snapshots historicos permanecem. Alternativa: invalidar ambas sempre, mais simples mas redundantemente caro. Nao altera a semantica de resolucao, privacidade ou precisao. Invalidação por arquivo ainda nao implementada.

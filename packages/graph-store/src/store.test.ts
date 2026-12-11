@@ -88,7 +88,7 @@ test("retention, payload integrity and path containment",t=>{
   const corrupt=new GraphStore(workspace,cache);try{assert.throws(()=>corrupt.latest(),/integrity/);}finally{corrupt.close();}
 });
 
-test("configuration changes invalidate both partitions, new ignore rules match full",t=>{
+test("TypeScript project configuration preserves Python facts, new ignore rules match full",t=>{
   const {workspace,cache}=setup(t);
   writeFileSync(join(workspace,"a.ts"),"export function a(){}");
   writeFileSync(join(workspace,"b.py"),"def b(): pass");
@@ -97,7 +97,8 @@ test("configuration changes invalidate both partitions, new ignore rules match f
     indexWithCache(workspace,store);
     writeFileSync(join(workspace,"package.json"),'{"type":"module"}');
     const changed=indexWithCache(workspace,store);
-    assert.deepEqual(changed.stats.analyzed,["ts","python"]);
+    assert.deepEqual(changed.stats.analyzed,["ts"]);
+    assert.deepEqual(changed.stats.reused,["python"]);
     assert.deepEqual(normalized(changed.graph),normalized(indexWorkspace(workspace)));
     writeFileSync(join(workspace,".gitignore"),"a.ts");
     const ignored=indexWithCache(workspace,store);
@@ -298,5 +299,63 @@ test("retained digest rejects corruption and concurrent replacement without publ
     assert.deepEqual(store.latest(),latest);
     assert.equal(store.latest(prepared.graph.snapshot.id),undefined);
     assert.deepEqual(normalized(latest),normalized(indexWorkspace(workspace)));
+  }finally{store.close();}
+});
+
+test("configuration-only HTTP link changes reuse Python but recompute cross-language integrations",t=>{
+  const {workspace,cache}=setup(t);
+  writeFileSync(join(workspace,"client.ts"),"export function send(){fetch('http://api.test/x');}");
+  writeFileSync(join(workspace,"api.py"),"from flask import Flask\napp=Flask(__name__)\n@app.get('/x')\ndef handler(): pass");
+  const config=join(workspace,"codeflow.config.json"),store=new GraphStore(workspace,cache);
+  try{
+    const before=indexWithCache(workspace,store).graph;
+    const internal=(g:ReturnType<typeof indexWorkspace>)=>{
+      const ids=new Set(g.symbols.map(s=>s.id));return g.edges.filter(e=>e.kind==="http_candidate"&&ids.has(e.toId));
+    };
+    assert.equal(internal(before).length,0);
+    writeFileSync(config,JSON.stringify({services:[{origin:"http://api.test",root:"."}]}));
+    const linked=indexWithCache(workspace,store);
+    assert.deepEqual(linked.stats.reused,["python"]);
+    assert.deepEqual(linked.stats.analyzed,["ts"]);
+    assert.equal(internal(linked.graph).length,1);
+    assert.notEqual(linked.graph.snapshot.id,before.snapshot.id);
+    assert.deepEqual(normalized(linked.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(config,JSON.stringify({services:[{origin:"http://other.test",root:"."}]}));
+    const changed=indexWithCache(workspace,store);
+    assert.deepEqual(changed.stats.reused,["python"]);
+    assert.equal(internal(changed.graph).length,0);
+    assert.deepEqual(normalized(changed.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(config,"{bad");
+    const partial=indexWithCache(workspace,store);
+    assert.equal(partial.graph.snapshot.status,"partial");
+    assert.equal(partial.stats.published,false);
+    assert.deepEqual(store.latest(),changed.graph);
+    writeFileSync(config,JSON.stringify({services:[{origin:"http://other.test",root:"."}]}));
+    assert.equal(indexWithCache(workspace,store).stats.snapshotReused,true);
+  }finally{store.close();}
+});
+test("Python partition still invalidates on source-set changes and explicit full rebuild",t=>{
+  const {workspace,cache}=setup(t);
+  const py=join(workspace,"a.py");
+  writeFileSync(py,"def a(): return 1");
+  const store=new GraphStore(workspace,cache);
+  try{
+    indexWithCache(workspace,store);
+    writeFileSync(join(workspace,"package.json"),"{}");
+    const configOnly=indexWithCache(workspace,store);
+    assert.deepEqual(configOnly.stats.reused,["python"]);
+    assert.deepEqual(configOnly.stats.analyzed,[]);
+    assert.deepEqual(normalized(configOnly.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,"b.py"),"from a import a\ndef b(): return a()");
+    const added=indexWithCache(workspace,store);
+    assert.deepEqual(added.stats.analyzed,["python"]);
+    assert.deepEqual(normalized(added.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,".gitignore"),"a.py");
+    const ignored=indexWithCache(workspace,store);
+    assert.deepEqual(ignored.stats.analyzed,["python"]);
+    assert.deepEqual(normalized(ignored.graph),normalized(indexWorkspace(workspace)));
+    const full=indexWithCache(workspace,store,{full:true});
+    assert.deepEqual(full.stats.analyzed,["python"]);
+    assert.deepEqual(normalized(full.graph),normalized(ignored.graph));
   }finally{store.close();}
 });

@@ -77,7 +77,12 @@ function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:PartitionReade
   }
   function partition(language:Partition,files:InputFile[],runner:()=>Facts,runtime:string):Facts{
     if(!files.length)return empty();
-    const key=sha(JSON.stringify([version,d.rootKey,language,runtime,configHash,manifest(files)]));
+    // The Python worker receives only the discovered Python source bytes.
+    // Project JSON belongs to the TypeScript virtual host and integration
+    // pass; keep the full snapshot fingerprint and integration recomputation.
+    // Retain discovery limits in the key and never reuse partial discovery.
+    const inputs=language==="python"?["python-input-v2",Object.entries(limits).sort(([a],[b])=>order(a,b))]:configHash;
+    const key=sha(JSON.stringify([version,d.rootKey,language,runtime,inputs,manifest(files)]));
     if(cache&&!full&&!d.partial&&runtime!=="unavailable"){
       const entry=cache.readPartitionEntry?.(language,key);
       const raw=cache.readPartitionEntry?entry?.facts:cache.readPartition(language,key);
