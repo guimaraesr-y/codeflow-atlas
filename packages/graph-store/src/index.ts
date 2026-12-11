@@ -97,6 +97,13 @@ export class GraphStore{
     const payload=this.partitionPayload(language,key);
     return payload?{facts:JSON.parse(payload.body) as unknown,digest:payload.digest}:undefined;
   }
+  readPreviousPartition(language:Partition):{key:string;facts:unknown}|undefined{
+    const row=this.db.prepare("SELECT cache_key,CASE WHEN length(CAST(body AS BLOB))<=? THEN body ELSE NULL END AS body,digest FROM partitions WHERE language=?").get(maxBytes,language);
+    const payload=checkedPayload(row);
+    if(!payload)return undefined;
+    if(typeof row?.cache_key!=="string"||!/^[0-9a-f]{64}$/.test(row.cache_key))throw new Error("Invalid partition key");
+    return {key:row.cache_key,facts:JSON.parse(payload.body) as unknown};
+  }
   readPartition(language:Partition,key:string):unknown{
     return this.readPartitionEntry(language,key)?.facts;
   }

@@ -359,3 +359,74 @@ test("Python partition still invalidates on source-set changes and explicit full
     assert.deepEqual(normalized(full.graph),normalized(ignored.graph));
   }finally{store.close();}
 });
+
+test("Python selective indexing reuses unchanged isolated files and matches full on edit/add/delete",t=>{
+  const {workspace,cache}=setup(t);
+  for(const [file,source] of [["a.py","def a(): return 1"],["b.py","def b(): return 2"],["c.py","def c(): return 3"],["client.py","from a import a\ndef run(): return a()"]])
+    writeFileSync(join(workspace,file!),source!);
+  const store=new GraphStore(workspace,cache);
+  try{
+    indexWithCache(workspace,store);
+    writeFileSync(join(workspace,"a.py"),"def a(): return 5");
+    const edit=indexWithCache(workspace,store);
+    assert.equal(edit.stats.pythonFilesReused,2);
+    assert.deepEqual(normalized(edit.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,"d.py"),"from b import b\ndef d(): return b()");
+    const added=indexWithCache(workspace,store);
+    assert.equal(added.stats.pythonFilesReused,1); // b now has a consumer
+    assert.deepEqual(normalized(added.graph),normalized(indexWorkspace(workspace)));
+    rmSync(join(workspace,"d.py"));
+    const deleted=indexWithCache(workspace,store);
+    assert.equal(deleted.stats.pythonFilesReused,2);
+    assert.deepEqual(normalized(deleted.graph),normalized(indexWorkspace(workspace)));
+    const full=indexWithCache(workspace,store,{full:true});
+    assert.equal(full.stats.pythonFilesReused,undefined);
+    assert.deepEqual(normalized(full.graph),normalized(deleted.graph));
+  }finally{store.close();}
+});
+test("Python selective planner conservatively retains namespace, src alias and nested import dependencies",t=>{
+  const {workspace,cache}=setup(t);
+  mkdirSync(join(workspace,"src"));mkdirSync(join(workspace,"src","pkg"));
+  writeFileSync(join(workspace,"src","pkg","a.py"),"def a(): return 1");
+  writeFileSync(join(workspace,"src","pkg","b.py"),"def b(): return 2");
+  writeFileSync(join(workspace,"src","pkg","client.py"),"def run():\n    from .a import a\n    return a()");
+  writeFileSync(join(workspace,"free.py"),"def f(): return 1");
+  writeFileSync(join(workspace,"other.py"),"def g(): return 2");
+  const store=new GraphStore(workspace,cache);
+  try{
+    indexWithCache(workspace,store);
+    writeFileSync(join(workspace,"other.py"),"def g(): return 3");
+    const edit=indexWithCache(workspace,store);
+    assert.equal(edit.stats.pythonFilesReused,1);
+    assert.deepEqual(normalized(edit.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,"consumer.py"),"def go():\n    import pkg.b\n    return pkg.b.b()");
+    const added=indexWithCache(workspace,store);
+    assert.equal(added.stats.pythonFilesReused,2);
+    assert.deepEqual(normalized(added.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,"other.py"),"def bad(");
+    const bad=indexWithCache(workspace,store);
+    assert.equal(bad.graph.snapshot.status,"partial");
+    assert.equal(bad.stats.pythonFilesReused,0);
+    assert.deepEqual(store.latest(),added.graph);
+  }finally{store.close();}
+});
+
+test("Python selective indexing rechecks external provenance when a local namespace appears",t=>{
+  const {workspace,cache}=setup(t);
+  writeFileSync(join(workspace,"client.py"),"import requests\ndef go(): return requests.get('http://api.test/x')");
+  writeFileSync(join(workspace,"free.py"),"def a(): return 1");
+  const store=new GraphStore(workspace,cache);
+  try{
+    const first=indexWithCache(workspace,store).graph;
+    assert.ok(first.edges.some(e=>e.kind==="http_candidate"));
+    writeFileSync(join(workspace,"requests.py"),"def get(url): return 1");
+    const added=indexWithCache(workspace,store);
+    assert.equal(added.stats.pythonFilesReused,1);
+    assert.ok(!added.graph.edges.some(e=>e.kind==="http_candidate"));
+    assert.deepEqual(normalized(added.graph),normalized(indexWorkspace(workspace)));
+    rmSync(join(workspace,"requests.py"));
+    const deleted=indexWithCache(workspace,store);
+    assert.equal(deleted.stats.pythonFilesReused,1);
+    assert.deepEqual(normalized(deleted.graph),normalized(first));
+  }finally{store.close();}
+});

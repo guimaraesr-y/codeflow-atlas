@@ -31,3 +31,5 @@
 - Cycles 8y-8z: Python overload implementation candidates (A-20), declaration-only stubs, typing alias guards and expanded semantic oracle with dynamic boundaries. py-0.6/index-0.13.
 
 - Cycles 9a-9b: transactional retained partition receipts and Python cache keys independent of project JSON; full snapshot/integration recomputation and discovery guards retained.
+
+- Cycle 9c: selective Python reanalysis for unchanged import-independent files, verified prior partition identity, AST/global budget checks, full fallback and reproducible selective benchmark; index-0.14.
