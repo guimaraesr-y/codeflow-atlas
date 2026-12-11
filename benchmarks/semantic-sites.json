@@ -30,9 +30,10 @@
         "lib/application.js",
         552,
         "new View(",
-        "lib/view.js",
-        52,
-        "constructs"
+        null,
+        null,
+        "constructs",
+        "dynamic"
       ],
       [
         "lib/response.js",
@@ -108,6 +109,38 @@
         null,
         "calls",
         "external"
+      ],
+      [
+        "lib/utils.js",
+        38,
+        "createETagGenerator(",
+        "lib/utils.js",
+        247,
+        "calls"
+      ],
+      [
+        "lib/utils.js",
+        49,
+        "createETagGenerator(",
+        "lib/utils.js",
+        247,
+        "calls"
+      ],
+      [
+        "lib/utils.js",
+        61,
+        "acceptParams(",
+        "lib/utils.js",
+        87,
+        "calls"
+      ],
+      [
+        "lib/view.js",
+        119,
+        "this.resolve(",
+        "lib/view.js",
+        169,
+        "calls"
       ]
     ]
   },
@@ -171,6 +204,62 @@
         null,
         "calls",
         "external"
+      ],
+      [
+        "src/flask/app.py",
+        628,
+        "get_debug_flag(",
+        "src/flask/helpers.py",
+        28,
+        "calls"
+      ],
+      [
+        "examples/tutorial/flaskr/blog.py",
+        19,
+        "get_db(",
+        "examples/tutorial/flaskr/db.py",
+        9,
+        "calls"
+      ],
+      [
+        "examples/tutorial/flaskr/blog.py",
+        75,
+        "get_db(",
+        "examples/tutorial/flaskr/db.py",
+        9,
+        "calls"
+      ],
+      [
+        "examples/tutorial/flaskr/blog.py",
+        90,
+        "get_post(",
+        "examples/tutorial/flaskr/blog.py",
+        28,
+        "calls"
+      ],
+      [
+        "examples/tutorial/flaskr/blog.py",
+        121,
+        "get_post(",
+        "examples/tutorial/flaskr/blog.py",
+        28,
+        "calls"
+      ],
+      [
+        "examples/tutorial/flaskr/blog.py",
+        81,
+        "redirect(",
+        "src/flask/helpers.py",
+        249,
+        "calls"
+      ],
+      [
+        "examples/tutorial/flaskr/blog.py",
+        81,
+        "url_for(",
+        "src/flask/helpers.py",
+        195,
+        "calls"
       ]
     ]
   }

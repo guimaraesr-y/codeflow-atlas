@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-VERSION = "py-0.5"
+VERSION = "py-0.6"
 MAX_INPUT = 128 * 1024 * 1024
 MAX_NODES = 1_000_000
 MAX_FILE_NODES = 100_000
@@ -350,12 +350,30 @@ class Resolver:
                     if item.name == "overload":
                         imports[item.asname or item.name] = stmt.lineno
 
+        if not imports:
+            return
+
+        # Reject observed mutation or escape of the imported module alias.
+        # Attribute reads (typing.Iterator, typing.overload, etc.) are normal.
+        module_aliases = {name for name in imports
+                          if len(root.bindings.get(name, [])) == 1
+                          and root.bindings[name][0][0] == "module"}
+        unsafe = set()
+        for parent in ast.walk(file.tree):
+            for child in ast.iter_child_nodes(parent):
+                if not isinstance(child, ast.Name) or child.id not in module_aliases:
+                    continue
+                if (not isinstance(parent, ast.Attribute) or parent.value is not child
+                        or not isinstance(parent.ctx, ast.Load)
+                        or parent.attr in ("__dict__", "__class__")):
+                    unsafe.add(child.id)
+
         def is_stub(node):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or len(node.decorator_list) != 1:
                 return False
             decorator = node.decorator_list[0]
             base = decorator.value if isinstance(decorator, ast.Attribute) else decorator
-            if not isinstance(base, ast.Name) or imports.get(base.id, node.lineno) >= node.lineno:
+            if not isinstance(base, ast.Name) or base.id in unsafe or imports.get(base.id, node.lineno) >= node.lineno:
                 return False
             if self.imported_api(decorator, root) not in ("typing.overload", "typing_extensions.overload"):
                 return False

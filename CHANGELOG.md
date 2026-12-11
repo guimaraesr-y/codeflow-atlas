@@ -27,3 +27,5 @@
 - Cycle 8u: CommonJS literal exports/require candidates, virtual relative directory resolution and external provenance; analyzer ts-0.6 / index-0.9, annotated positive/negative sites and pinned Express audit.
 
 - Cycles 8v–8x: conservative CommonJS alias chains, literal object/single-return factory candidates (A-19), pinned source-coordinate semantic oracle and incremental phase/storage profiling; ts-0.8/index-0.11.
+
+- Cycles 8y-8z: Python overload implementation candidates (A-20), declaration-only stubs, typing alias guards and expanded semantic oracle with dynamic boundaries. py-0.6/index-0.13.

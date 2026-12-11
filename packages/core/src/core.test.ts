@@ -519,3 +519,34 @@ test("Python overload selection refuses shadowed imports, intervening statements
   assert.equal(g.symbols.filter(s=>s.attributes.overloadImplementation===true).length,0);
   assert.ok(g.edges.filter(e=>e.kind==="calls"&&g.symbols.some(s=>s.id===e.fromId&&s.name==="run")).every(e=>e.resolution==="unresolved"));
 });
+
+test("Python overload selection refuses mutated or escaped typing module aliases",t=>{
+  const p=temp(t);
+  for(const [file,write] of [["mutated.py","t.overload=other"],["escaped.py","alias=t"],["dynamic.py","exec('pass')"]]){
+    writeFileSync(join(p,file!),[
+      "import typing as t",write!,
+      "@t.overload",
+      "def f(v): ...",
+      "def f(v): return v",
+      "def run(): return f(1)"
+    ].join("\n"));
+  }
+  const g=indexWorkspace(p);
+  assert.equal(g.snapshot.status,"complete");
+  assert.equal(g.symbols.filter(s=>s.attributes.overloadImplementation===true).length,0);
+  assert.equal(g.edges.filter(e=>e.kind==="calls"&&g.symbols.some(s=>s.id===e.fromId&&s.name==="run")&&e.resolution==="unresolved").length,3);
+});
+test("Python overload selection does not assume an indexed typing module is stdlib",t=>{
+  const p=temp(t);
+  writeFileSync(join(p,"typing.py"),"def overload(fn): return fn");
+  writeFileSync(join(p,"consumer.py"),[
+    "from typing import overload as ov",
+    "@ov",
+    "def f(v): ...",
+    "def f(v): return v",
+    "def run(): return f(1)"
+  ].join("\n"));
+  const g=indexWorkspace(p);
+  assert.equal(g.symbols.filter(s=>s.attributes.overloadImplementation===true).length,0);
+  assert.ok(g.edges.some(e=>e.kind==="calls"&&g.symbols.some(s=>s.id===e.fromId&&s.name==="run")&&e.resolution==="unresolved"));
+});
