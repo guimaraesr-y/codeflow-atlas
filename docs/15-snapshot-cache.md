@@ -48,3 +48,11 @@ A particao reutilizada passa pela mesma leitura limitada, SHA-256, validacao de 
 ## 9b - Invalidacao por entradas efetivas de configuracao
 
 D-12 substitui a regra anterior de invalidar ambas por configuracao JSON: Python nao consome esses arquivos, portanto reaproveita fatos com fontes, raiz, runtime, versao e limites identicos. TS ainda invalida por todos os JSON descobertos (inclusive possiveis extends). O grafo final continua recalculando integracoes HTTP a partir da configuracao corrente e so publica snapshot completo. Adicao/remocao/alteracao de fontes Python invalida sua particao inteira. Testes de equivalencia full, alteracao de origem HTTP, configuracao invalida e ignore.
+
+## 9c - Reuso granular de arquivos Python isolados
+
+Quando a chave Python muda, o SQLite pode fornecer a particao anterior (digest verificado). Reconstituimos a chave a partir do manifesto anterior, versao, runtime, raiz e limites; somente fatos completos sem diagnosticos e validados entram no reuso. O worker recebe as fontes atuais e IDs candidatos com hash/caminho identicos. AST de TODAS as fontes atuais e contado sob os limites originais; qualquer falha de parse/budget cancela a selecao. Imports inclusive aninhados, namespaces de topo importados, aliases src e namespaces de importadores ficam na analise corrente. Somente arquivos sem imports com nomes de modulo fora desses grupos podem ser omitidos. Nao inferimos independencia por ausencia de arestas resolvidas no grafo anterior.
+
+O pai valida fatos novos, extrai simbolos/CFG/arestas de arquivos omitidos, confere endpoints/evidencias, combina fatos e valida todas as fontes, grafo, limites de CFG e tamanho de saida. Resultado seletivo invalido ou parcial volta ao worker integral; erro de integridade de cache e fatal. Snapshot completo e particao combinada continuam publicados atomicamente. --full ignora reuso. Stats pythonFilesReused conta arquivos omitidos, enquanto analyzed indica que houve uma passagem Python. Nenhuma mudanca no schema SQLite; index-0.14 invalida fingerprints antigos.
+
+Escopo limitado: componentes conectados sao reanalisados juntos, namespaces grandes podem impedir qualquer reuso. TS ainda invalida por linguagem. Descoberta, hashing e AST global permanecem. Nao e invalidação fina universal nem garantia de 3s/10k.

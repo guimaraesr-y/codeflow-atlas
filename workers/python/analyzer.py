@@ -1137,6 +1137,52 @@ def analyze(inputs):
             "controls": controls, "edges": list(edges.values()) + control_edges, "diagnostics": diagnostics}
 
 
+def isolated_reuse(inputs, requested):
+    """Conservative partition: keep importers and every related top namespace.
+
+    Reuse only unchanged files with no imports (including nested imports),
+    whose module names cannot be reached by any statically indexed import.
+    A failed parse or global AST budget forces ordinary full analysis.
+    """
+    if not requested or len(inputs) > 50000:
+        return []
+    requested = set(requested)
+    rows, referenced = [], set()
+    total = 0
+    try:
+        for item in inputs:
+            source = item["source"]
+            text = item.get("text")
+            if text is None:
+                return []
+            tree = ast.parse(text, filename=source["relativePath"], type_comments=True)
+            count = 0
+            imports = []
+            for node in ast.walk(tree):
+                count += 1
+                if count > MAX_FILE_NODES or total + count > MAX_NODES:
+                    return []
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    imports.append(node)
+            total += count
+            names, _ = module_names(source["relativePath"])
+            tops = {name.split(".")[0] for name in names}
+            if imports:
+                referenced.update(tops)
+                for node in imports:
+                    if isinstance(node, ast.Import):
+                        referenced.update(alias.name.split(".")[0] for alias in node.names)
+                    elif node.module:
+                        referenced.add(node.module.split(".")[0])
+                    # Relative import resolution is confined to the importer's
+                    # own top namespaces (including the src-layout alias).
+            rows.append((source["fileId"], tops, bool(imports)))
+    except (SyntaxError, ValueError, RecursionError, UnicodeError):
+        return []
+    return [file_id for file_id, tops, imports in rows
+            if file_id in requested and tops and not imports and tops.isdisjoint(referenced)]
+
+
 def main():
     # Unix address-space guard; Windows remains bounded by parent timeout and protocol quotas.
     try:
@@ -1150,7 +1196,14 @@ def main():
     req = json.loads(raw)
     if req.get("protocolVersion") != 1 or not isinstance(req.get("files"), list):
         raise ValueError("protocol")
-    result = {"protocolVersion": 1, "facts": analyze(req["files"])}
+    requested = req.get("reuseFiles", [])
+    if not isinstance(requested, list) or len(requested) > 50000 or any(not isinstance(x, str) for x in requested):
+        raise ValueError("reuse protocol")
+    reuse = isolated_reuse(req["files"], requested)
+    # Avoid a second parser pass on ordinary requests.
+    omitted = set(reuse)
+    result = {"protocolVersion": 1, "facts": analyze([item for item in req["files"] if item["source"]["fileId"] not in omitted]),
+              "reusedFiles": reuse}
     sys.stdout.buffer.write(json.dumps(result, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
 
 

@@ -60,6 +60,7 @@ try{
         readIndex:key=>measure("readIndex",()=>store.readIndex(key)),
         readPartition:(language,key)=>measure("readPartition:"+language,()=>store.readPartition(language,key)),
         readPartitionEntry:(language,key)=>measure("readPartitionEntry:"+language,()=>store.readPartitionEntry(language,key)),
+        readPreviousPartition:language=>measure("readPreviousPartition:"+language,()=>store.readPreviousPartition(language)),
         publish:(graph,parts,fingerprint)=>{
           console.log(JSON.stringify({event:"partitionPublication",label,retained:parts.filter(p=>"retainedDigest" in p).map(p=>p.language),materialized:parts.filter(p=>"facts" in p).map(p=>p.language)}));
           return measure("publish",()=>store.publish(graph,parts,fingerprint));

@@ -170,3 +170,23 @@ test("prepared exact cache hit avoids partition transfer and refuses superseded 
     const hit=await prepareReindexWorkspace(root,cache);assert.equal(hit.parts,undefined);assert.deepEqual(hit.graph,store.latest());
   }finally{store.close();}
 });
+
+test("prepared reindex can reuse isolated Python files without losing graph facts",async t=>{
+  const {realpathSync}=await import("node:fs"),{prepareReindexWorkspace}=await import("./reindex.js");
+  const {GraphStore}=await import("@codeflow/graph-store"),{indexWithCache,indexWorkspace}=await import("@codeflow/core");
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"atlas-selective-"))),cache=realpathSync(mkdtempSync(join(tmpdir(),"atlas-selective-cache-")));
+  t.after(()=>{rmSync(root,{recursive:true,force:true});rmSync(cache,{recursive:true,force:true});});
+  writeFileSync(join(root,"a.py"),"def a(): return 1");
+  writeFileSync(join(root,"b.py"),"def b(): return 2");
+  const store=new GraphStore(root,cache);
+  try{
+    indexWithCache(root,store);
+    writeFileSync(join(root,"a.py"),"def a(): return 3");
+    const prepared=await prepareReindexWorkspace(root,cache);
+    assert.equal(prepared.graph.snapshot.id,indexWorkspace(root).snapshot.id);
+    assert.equal(prepared.graph.sources.length,2);
+    assert.ok(prepared.graph.symbols.some(s=>s.name==="b"));
+    const accepted=store.publish(prepared.graph,prepared.parts,prepared.fingerprint);
+    assert.deepEqual(store.latest(),accepted);
+  }finally{store.close();}
+});
