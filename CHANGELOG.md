@@ -37,3 +37,5 @@
 - Cycle 9d: reuse unchanged Python namespace/import components on stable module inventory; transitive and cyclic dependencies, topology changes and conservative add/delete fallback; index-0.15.
 
 - Cycle 9e: initial selective TypeScript component reuse for plain explicit modules without project config; static relative imports/reexports, shared boundary merge, full fallback for unsupported shapes; index-0.16.
+
+- Cycle 9f: buffered discovery, one-shot SHA-256, reusable UTF-8 decoder and ctime check; eliminate duplicate worker fact schema parsing while retaining strict graph validation and cache/merge checks.

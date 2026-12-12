@@ -1,6 +1,6 @@
 import {Graph,type Diagnostic,type IndexProgress,type IndexPartition} from "@codeflow/contracts";
 import type {Facts} from "@codeflow/analyzer-ts";
-import {runStaticWorker,runSelectiveStaticWorker,runPythonWorker,runSelectivePythonWorker,WorkerFailure} from "./worker-runner.js";
+import {runStaticWorker,runSelectiveStaticWorker,runPythonWorker,runSelectivePythonWorker,verified,WorkerFailure} from "./worker-runner.js";
 import {discover,sha,type Limits,type InputFile,type Discovery} from "./discovery.js";
 import {findPython} from "./python-runtime.js";
 import {linkHTTP} from "./integrations.js";
@@ -21,24 +21,9 @@ export interface SnapshotCache extends PartitionReader {
 }
 export interface CacheStats {reused:Partition[];analyzed:Partition[];published:boolean;snapshotReused?:boolean;pythonFilesReused?:number;tsFilesReused?:number}
 function empty():Facts{return {sources:[],symbols:[],boundaries:[],controls:[],edges:[],diagnostics:[]};}
-function verified(raw:unknown,files:InputFile[]):Facts{
-  const facts=raw as Facts;
-  const actual=new Map(facts.sources.map(f=>[f.fileId,f]));
-  if(actual.size!==files.length||facts.sources.length!==files.length||files.some(f=>{
-    const a=actual.get(f.source.fileId);
-    return !a||a.contentHash!==f.source.contentHash||a.relativePath!==f.source.relativePath||a.language!==f.source.language||a.size!==f.source.size||a.encoding!==f.source.encoding;
-  }))throw new WorkerFailure("WORKER_SOURCE_MISMATCH");
-  const coverage={eligible:facts.sources.length,parsed:0,partial:0,failed:0,skipped:0};
-  for(const s of facts.sources)coverage[s.parseStatus]++;
-  const g=Graph.parse({...facts,snapshot:{id:"validation",schemaVersion:1,analyzerVersion:"validation",
-    configHash:"a".repeat(64),manifestHash:"a".repeat(64),dirty:true,createdAt:"2026-12-08T00:00:00Z",
-    status:coverage.failed||coverage.partial||coverage.skipped?"partial":"complete",coverage}});
-  const {sources,symbols,boundaries,controls,edges,diagnostics}=g;
-  return {sources,symbols,boundaries,controls,edges,diagnostics};
-}
 function analyze(files:InputFile[],runner:()=>Facts,language:string):Facts{
   if(!files.length)return empty();
-  try{return verified(runner(),files);}
+  try{return runner();}
   catch(error){
     return {...empty(),sources:files.map(f=>({...f.source,parseStatus:"failed"})),
       diagnostics:[{severity:"error",code:error instanceof WorkerFailure?error.code:"ANALYZER_FAILED",
@@ -56,8 +41,8 @@ function reuseComponents(language:Partition,files:InputFile[],prior:Facts,config
   if(language==="ts"&&!sameInventory)return undefined;
   const result=language==="python"?runSelectivePythonWorker(files,candidates,sameInventory):runSelectiveStaticWorker(files,configs,candidates);
   const omitted=new Set(result.reusedFiles);
-  if(!omitted.size)return {facts:verified(result.facts,files),count:0,closedWorld:result.closedWorld};
-  const fresh=verified(result.facts,files.filter(f=>!omitted.has(f.source.fileId)));
+  if(!omitted.size)return {facts:result.facts,count:0,closedWorld:result.closedWorld};
+  const fresh=result.facts;
   if(fresh.diagnostics.length||fresh.sources.some(s=>s.parseStatus!=="parsed"))return undefined;
   const symbols=prior.symbols.filter(s=>omitted.has(s.fileId));
   const symbolIds=new Set(symbols.map(s=>s.id));
