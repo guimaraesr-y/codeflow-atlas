@@ -52,7 +52,8 @@ PHASES = {"discovery": "Descobrindo arquivos", "typescript": "Analisando JavaScr
           "validation": "Validando o grafo"}
 
 def make_command(workspace, cache=None):
-    node = shutil.which("node")
+    bundled = ROOT / "runtime/node/node.exe"
+    node = str(bundled) if bundled.is_file() else shutil.which("node")
     if not node or not CLI.is_file():
         raise ValueError("Atlas não instalado. Execute install.cmd ou install.sh primeiro.")
     if not workspace.strip():

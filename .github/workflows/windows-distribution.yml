@@ -1,0 +1,61 @@
+name: Windows private distribution
+on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'workers/**'
+      - 'scripts/**'
+      - 'docs/28-progress.md'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/windows-distribution.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.2
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.6'
+          architecture: x64
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare verified private Inno compiler
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $base = Join-Path $env:RUNNER_TEMP 'atlas-inno'
+          New-Item -ItemType Directory $base | Out-Null
+          gh release download is-6_7_4 --repo jrsoftware/issrc --pattern innosetup-6.7.4.exe --dir $base
+          if ($LASTEXITCODE -ne 0) { throw 'Inno download failed' }
+          $exe = Join-Path $base 'innosetup-6.7.4.exe'
+          $digest = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') { throw 'Inno digest mismatch' }
+          $install = Start-Process $exe -ArgumentList '/PORTABLE=1','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$base+'\compiler"'),'/CURRENTUSER' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw 'Inno setup failed' }
+      - name: Build executable and private installer
+        shell: pwsh
+        run: |
+          & scripts/build-windows.ps1 -Output "$env:RUNNER_TEMP\atlas-distribution" -InnoCompiler "$env:RUNNER_TEMP\atlas-inno\compiler\ISCC.exe"
+      - name: Install and uninstall both modes in disposable runner
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem "$env:RUNNER_TEMP\atlas-distribution\release\*.exe" | Select-Object -First 1
+          python scripts/windows-install-smoke.py $setup.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Installer smoke failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CodeFlowAtlas-private-windows-x64
+          path: ${{ runner.temp }}/atlas-distribution/release/
+          retention-days: 7
+          if-no-files-found: error
