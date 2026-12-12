@@ -552,3 +552,19 @@ test("TS closed-world receipt is not retroactive after removing a global shadow"
     assert.deepEqual(normalized(other.graph),normalized(indexWorkspace(workspace)));
   }finally{store.close();}
 });
+
+test("byte-identical republication preserves original snapshot and verifies stored integrity",t=>{
+  const {workspace,cache}=setup(t);
+  writeFileSync(join(workspace,"a.ts"),"export function a(){return 1}");
+  const store=new GraphStore(workspace,cache);
+  try{
+    const {graph}=indexWithCache(workspace,store);
+    assert.deepEqual(store.publish(graph),graph);
+    const timestampOnly=structuredClone(graph);timestampOnly.snapshot.createdAt="2026-12-01T00:00:00Z";
+    assert.deepEqual(store.publish(timestampOnly),graph);
+    const db=new DatabaseSync(cacheLocation(workspace,cache).path);
+    try{db.prepare("UPDATE snapshots SET digest=? WHERE id=?").run("0".repeat(64),graph.snapshot.id);}
+    finally{db.close();}
+    assert.throws(()=>store.publish(graph),/integrity/);
+  }finally{store.close();}
+});

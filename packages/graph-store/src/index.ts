@@ -1,11 +1,11 @@
 import {DatabaseSync} from "node:sqlite";
-import {createHash,randomUUID} from "node:crypto";
+import {hash as digest,randomUUID} from "node:crypto";
 import {lstatSync,realpathSync,openSync,closeSync,constants} from "node:fs";
 import {resolve,relative,isAbsolute,sep,join} from "node:path";
 import {Graph,PortableView,type StoredView,WorkspacePreferences,defaultPreferences,IndexPartition} from "@codeflow/contracts";
 
 const version=2, maxBytes=128*1024*1024, maxViewBytes=24*1024, retention=3;
-const hash=(s:string)=>createHash("sha256").update(s).digest("hex");
+const hash=(s:string)=>digest("sha256",s,"hex");
 const within=(parent:string,child:string)=>{const r=relative(parent,child);return r===""||(!isAbsolute(r)&&r!==".."&&!r.startsWith(".."+sep));};
 function realDirectory(path:string){
   const absolute=resolve(path), stat=lstatSync(absolute);
@@ -135,10 +135,15 @@ export class GraphStore{
       }
       const existing=db.prepare("SELECT CASE WHEN length(CAST(body AS BLOB))<=? THEN body ELSE NULL END AS body,digest FROM snapshots WHERE id=?").get(maxBytes,parsed.snapshot.id);
       if(existing){
-        const old=Graph.parse(decode(existing));
-        const normalize=(g:Graph)=>JSON.stringify({...g,snapshot:{...g.snapshot,createdAt:""}});
-        if(normalize(old)!==normalize(parsed))throw new Error("Immutable snapshot collision");
-        canonical=old;
+        const payload=checkedPayload(existing)!;
+        // Byte-identical, digest-checked content is already the canonical
+        // graph parsed above. No need to decode/validate the same bytes twice.
+        if(payload.body!==snapshot.body){
+          const old=Graph.parse(JSON.parse(payload.body));
+          const normalize=(g:Graph)=>JSON.stringify({...g,snapshot:{...g.snapshot,createdAt:""}});
+          if(normalize(old)!==normalize(parsed))throw new Error("Immutable snapshot collision");
+          canonical=old;
+        }
       }else db.prepare("INSERT INTO snapshots VALUES (?,?,?,?)").run(parsed.snapshot.id,snapshot.body,snapshot.digest,Date.now());
       if(encoded){
       for(const language of ["ts","python"] as const)
