@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { discover,indexWorkspace } from "./index.js";
-import { runStaticWorker, runPythonWorker, WorkerFailure } from "./worker-runner.js";
+import { runStaticWorker, runPythonWorker, verified, WorkerFailure } from "./worker-runner.js";
 function temp(t:TestContext) {
   const p=mkdtempSync(join(tmpdir(),"codeflow-test-"));t.after(()=>rmSync(p,{recursive:true,force:true}));return p;
 }
@@ -549,4 +549,35 @@ test("Python overload selection does not assume an indexed typing module is stdl
   const g=indexWorkspace(p);
   assert.equal(g.symbols.filter(s=>s.attributes.overloadImplementation===true).length,0);
   assert.ok(g.edges.some(e=>e.kind==="calls"&&g.symbols.some(s=>s.id===e.fromId&&s.name==="run")&&e.resolution==="unresolved"));
+});
+
+test("worker boundary rejects invalid facts, identities and dangling evidence in one pass",t=>{
+  const root=temp(t);
+  writeFileSync(join(root,"a.ts"),"export function a(){return 1}");
+  const d=discover(root),facts=runStaticWorker(d.files,d.configs);
+  assert.deepEqual(verified(facts,d.files),facts);
+  const wrong=structuredClone(facts);
+  wrong.sources[0]!.contentHash="a".repeat(64);
+  assert.throws(()=>verified(wrong,d.files),e=>e instanceof WorkerFailure&&e.code==="WORKER_SOURCE_MISMATCH");
+  const dangling=structuredClone(facts);
+  dangling.edges[0]!.toId="missing";
+  assert.throws(()=>verified(dangling,d.files));
+  const stale=structuredClone(facts);
+  stale.edges[0]!.evidence[0]!.sourceHash="a".repeat(64);
+  assert.throws(()=>verified(stale,d.files));
+  assert.throws(()=>verified({...facts,unexpected:true},d.files));
+});
+test("discovery decoder resets after invalid UTF-8 and hashes every file anew",t=>{
+  const root=temp(t);
+  writeFileSync(join(root,"a.ts"),Buffer.from([0xff]));
+  writeFileSync(join(root,"b.ts"),"export const caf?=1");
+  writeFileSync(join(root,"c.ts"),Buffer.from([0xef,0xbb,0xbf,0x61]));
+  const first=discover(root);
+  assert.equal(first.files[0]!.text,undefined);
+  assert.equal(first.files[1]!.text,"export const caf?=1");
+  assert.equal(first.files[2]!.text,"a");
+  writeFileSync(join(root,"b.ts"),"export const caf?=2");
+  const second=discover(root);
+  assert.notEqual(second.files[1]!.source.contentHash,first.files[1]!.source.contentHash);
+  assert.equal(second.files[1]!.source.size,first.files[1]!.source.size);
 });

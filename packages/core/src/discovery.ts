@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, opendirSync, realpathSync, type Dirent } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import ignore from "ignore";
 import type { Diagnostic, Source } from "@codeflow/contracts";
 
-export const sha = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
+export const sha = (value: string | Uint8Array) => hash("sha256",value,"hex");
 export interface InputFile { source: Source; text?: string }
 export interface Discovery {
   files: InputFile[]; configs: Map<string, string>; diagnostics: Diagnostic[];
@@ -53,7 +53,7 @@ function boundedRead(root: string, path: string, limit: number,resolveCheckedPat
     let offset=0;
     while(offset<data.length) { const n=readSync(fd,data,offset,data.length-offset,null); if(!n) break; offset+=n; }
     const after=fstatSync(fd);
-    if(offset!==stat.size || after.nlink!==1 || after.size!==stat.size || after.mtimeMs!==stat.mtimeMs || !same(resolveCheckedPath(path),real)) throw new Error("file changed during read");
+    if(offset!==stat.size || after.nlink!==1 || after.size!==stat.size || after.mtimeMs!==stat.mtimeMs || after.ctimeMs!==stat.ctimeMs || !same(resolveCheckedPath(path),real)) throw new Error("file changed during read");
     return data.subarray(0,offset);
   } finally {closeSync(fd);}
 }
@@ -65,6 +65,7 @@ export function discover(input: string, limits: Partial<Limits> = {}): Discovery
   if(!given.isDirectory() || given.isSymbolicLink()) throw new Error("workspace must be a real directory");
   const root=realpathSync(input),resolveCheckedPath=resolverForRoot(root);
   const result: Discovery={rootKey:sha(root),files:[],configs:new Map(),diagnostics:[],partial:false};
+  const decoder=new TextDecoder("utf-8",{fatal:true});
   let bytes=0, candidates=0, excludedCount=0, visitedEntries=0, stopped=false;
   function warn(code:string,message:string) {
     result.partial=true;
@@ -87,7 +88,7 @@ export function discover(input: string, limits: Partial<Limits> = {}): Discovery
     const entries: Dirent[]=[];
     try {
       if(lstatSync(dir).isSymbolicLink() || !same(resolveCheckedPath(dir),dir) || !within(root,dir)) throw new Error("redirected");
-      const handle=opendirSync(dir);
+      const handle=opendirSync(dir,{bufferSize:256});
       try {
         let entry:Dirent|null;
         while((entry=handle.readSync())!==null) {
@@ -103,7 +104,7 @@ export function discover(input: string, limits: Partial<Limits> = {}): Discovery
     const rules=[...inherited];
     if(entries.some(e=>e.name===".gitignore")) {
       const data=load(join(dir,".gitignore"),prefix+".gitignore");
-      if(data) try {rules.push({base:prefix,matcher:ignore().add(new TextDecoder("utf-8",{fatal:true}).decode(data))});}
+      if(data) try {rules.push({base:prefix,matcher:ignore().add(decoder.decode(data))});}
       catch {warn("IGNORE_INVALID","Invalid .gitignore: "+prefix+".gitignore");}
     }
     for(const entry of entries) {
@@ -128,7 +129,7 @@ export function discover(input: string, limits: Partial<Limits> = {}): Discovery
       const data=load(path,rel);
       if(!data) continue;
       let contents:string|undefined;
-      try {contents=new TextDecoder("utf-8",{fatal:true}).decode(data);} catch {warn("ENCODING_UNSUPPORTED","Invalid UTF-8: "+rel);}
+      try {contents=decoder.decode(data);} catch {warn("ENCODING_UNSUPPORTED","Invalid UTF-8: "+rel);}
       if(lang) {
         const source: Source={fileId:"file:"+sha(result.rootKey+"\0"+rel),relativePath:rel,language:lang,
           contentHash:sha(data),encoding:"utf-8",size:data.length,parseStatus:contents===undefined?"failed":"skipped"};

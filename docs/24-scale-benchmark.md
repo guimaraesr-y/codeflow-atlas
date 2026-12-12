@@ -45,3 +45,7 @@ H4RYAN Windows Node 22.23.2/Python 3.13.6, mesmo benchmark seletivo de 1000 font
 ## 9e - Reuso de componentes TypeScript
 
 H4RYAN Windows Node 22.23.2/Python 3.13.6, node benchmarks/scale.mjs 10000 1 --cache. 994000 LOC, 10000/10000 parsed, 20000 simbolos, 68000 edges, 50000 controls, zero diagnosticos. Cold 20659.86 ms, primeira publicacao 22852.36 ms, unchanged 6074.32 ms, uma edicao TS 11650.14 ms, full apos edicao 20271.22 ms, snapshots equivalentes. 4990/5000 TS reaproveitados, particao Python retida integralmente. Discovery/fingerprint 4693 ms, TS 2860 ms, Python 704 ms, integracao 95 ms, validacao/montagem 1332 ms, publicacao 1965.97 ms. Driver peak 1739.28 MiB na sequencia inteira, nao agregado. Uma execucao sintetica, sem inferencia estatistica entre versoes; meta 3s/10k continua aberta.
+
+## 9f - Microbenchmark de descoberta
+
+node benchmarks/discovery.mjs 10000 5, H4RYAN Windows Node 22.23.2. 100 diretorios, 10000 fontes sinteticas. Baseline 4814.59,4211.38,4165.55,4144.52,4108.17 ms (mediana 4165.55; p95 4814.59). Apos buffering, hash one-shot e decoder reutilizado: 4758.62,4036.21,4101.95,3995.35,4700.57 ms (mediana 4101.95; p95 4758.62). Mesmo workload, diferentes diretorios temporarios; variacao de I/O impede afirmar ganho estatisticamente significativo. Todas as fontes foram relidas/hash verificadas em cada rodada. Nenhum check de seguranca removido; ctime adicional. Validacao de fatos do worker agora ocorre em uma unica passagem estrita; cache, merge e grafo final continuam validados. Gate 3s/10k aberto.

@@ -2,13 +2,28 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { AnalyzerInput,Facts } from "@codeflow/analyzer-ts";
-import { Source,SymbolNode,Boundary,ControlNode,Edge,Diagnostic } from "@codeflow/contracts";
+import { Graph } from "@codeflow/contracts";
 import { findPython,minimalEnv } from "./python-runtime.js";
 
 export interface WorkerBudget { timeoutMs:number; maxInputBytes:number; maxOutputBytes:number; heapMiB:number }
 const defaults:WorkerBudget={timeoutMs:120000,maxInputBytes:128*1024*1024,maxOutputBytes:128*1024*1024,heapMiB:1536};
 export class WorkerFailure extends Error {
   constructor(readonly code:string){super(code);}
+}
+export function verified(raw:unknown,files:AnalyzerInput[]):Facts{
+  const facts=raw as Facts;
+  const actual=new Map(facts.sources.map(f=>[f.fileId,f]));
+  if(actual.size!==files.length||facts.sources.length!==files.length||files.some(f=>{
+    const a=actual.get(f.source.fileId);
+    return !a||a.contentHash!==f.source.contentHash||a.relativePath!==f.source.relativePath||a.language!==f.source.language||a.size!==f.source.size||a.encoding!==f.source.encoding;
+  }))throw new WorkerFailure("WORKER_SOURCE_MISMATCH");
+  const coverage={eligible:facts.sources.length,parsed:0,partial:0,failed:0,skipped:0};
+  for(const s of facts.sources)coverage[s.parseStatus]++;
+  const g=Graph.parse({...facts,snapshot:{id:"validation",schemaVersion:1,analyzerVersion:"validation",
+    configHash:"a".repeat(64),manifestHash:"a".repeat(64),dirty:true,createdAt:"2026-12-08T00:00:00Z",
+    status:coverage.failed||coverage.partial||coverage.skipped?"partial":"complete",coverage}});
+  const {sources,symbols,boundaries,controls,edges,diagnostics}=g;
+  return {sources,symbols,boundaries,controls,edges,diagnostics};
 }
 function runWorker(files:AnalyzerInput[],configs:Map<string,string>,overrides:Partial<WorkerBudget>,language:"ts"|"python",reuseFiles?:string[],reuseConnected=false):{facts:Facts;reusedFiles:string[];closedWorld:boolean} {
   const b={...defaults,...overrides};
@@ -41,9 +56,13 @@ function runWorker(files:AnalyzerInput[],configs:Map<string,string>,overrides:Pa
     if(!Array.isArray(reused)||reused.length>allowed.size||new Set(reused).size!==reused.length||
       reused.some(id=>typeof id!=="string"||!allowed.has(id))||
       (language==="ts"&&reused.length>0&&result.closedWorld!==true))throw new Error("Invalid reused files");
-    return {facts:{sources:Source.array().parse(f.sources),symbols:SymbolNode.array().parse(f.symbols),boundaries:Boundary.array().parse(f.boundaries),
-      controls:ControlNode.array().parse(f.controls),edges:Edge.array().parse(f.edges),diagnostics:Diagnostic.array().parse(f.diagnostics)},reusedFiles:reused as string[],closedWorld:language==="ts"&&result.closedWorld===true};
-  }catch{throw new WorkerFailure("WORKER_PROTOCOL");}
+    const omitted=new Set(reused as string[]);
+    // One strict graph parse checks the entire worker envelope, including
+    // shape, source identity, referential integrity and evidence. Callers
+    // receive validated facts; only cache reads and merged facts revalidate.
+    const facts=verified(f,files.filter(file=>!omitted.has(file.source.fileId)));
+    return {facts,reusedFiles:reused as string[],closedWorld:language==="ts"&&result.closedWorld===true};
+  }catch(error){if(error instanceof WorkerFailure)throw error;throw new WorkerFailure("WORKER_PROTOCOL");}
 }
 export function runStaticWorker(files:AnalyzerInput[],configs:Map<string,string>,overrides:Partial<WorkerBudget>={}):Facts {
   return runWorker(files,configs,overrides,"ts").facts;
