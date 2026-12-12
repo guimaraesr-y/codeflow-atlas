@@ -10,7 +10,7 @@ const defaults:WorkerBudget={timeoutMs:120000,maxInputBytes:128*1024*1024,maxOut
 export class WorkerFailure extends Error {
   constructor(readonly code:string){super(code);}
 }
-function runWorker(files:AnalyzerInput[],configs:Map<string,string>,overrides:Partial<WorkerBudget>,language:"ts"|"python",reuseFiles?:string[],reuseConnected=false):{facts:Facts;reusedFiles:string[]} {
+function runWorker(files:AnalyzerInput[],configs:Map<string,string>,overrides:Partial<WorkerBudget>,language:"ts"|"python",reuseFiles?:string[],reuseConnected=false):{facts:Facts;reusedFiles:string[];closedWorld:boolean} {
   const b={...defaults,...overrides};
   for(const n of Object.values(b))if(!Number.isSafeInteger(n)||n<1)throw new WorkerFailure("WORKER_BUDGET_INVALID");
   let estimate=0;
@@ -33,15 +33,16 @@ function runWorker(files:AnalyzerInput[],configs:Map<string,string>,overrides:Pa
   if(child.error)throw new WorkerFailure((child.error as NodeJS.ErrnoException).code==="ETIMEDOUT"?"WORKER_TIMEOUT":(child.error as NodeJS.ErrnoException).code==="ENOBUFS"?"WORKER_OUTPUT_LIMIT":"WORKER_START_FAILED");
   if(child.status!==0)throw new WorkerFailure("WORKER_FAILED");
   try {
-    const result=JSON.parse(child.stdout) as {protocolVersion:unknown;facts:Record<string,unknown>;reusedFiles?:unknown};
-    if(result.protocolVersion!==1)throw new Error("Invalid protocol");
+    const result=JSON.parse(child.stdout) as {protocolVersion:unknown;facts:Record<string,unknown>;reusedFiles?:unknown;closedWorld?:unknown};
+    if(result.protocolVersion!==1||(result.closedWorld!==undefined&&typeof result.closedWorld!=="boolean"))throw new Error("Invalid protocol");
     const f=result.facts;
     const reused=result.reusedFiles??[];
     const allowed=new Set(reuseFiles??[]);
     if(!Array.isArray(reused)||reused.length>allowed.size||new Set(reused).size!==reused.length||
-      reused.some(id=>typeof id!=="string"||!allowed.has(id)))throw new Error("Invalid reused files");
+      reused.some(id=>typeof id!=="string"||!allowed.has(id))||
+      (language==="ts"&&reused.length>0&&result.closedWorld!==true))throw new Error("Invalid reused files");
     return {facts:{sources:Source.array().parse(f.sources),symbols:SymbolNode.array().parse(f.symbols),boundaries:Boundary.array().parse(f.boundaries),
-      controls:ControlNode.array().parse(f.controls),edges:Edge.array().parse(f.edges),diagnostics:Diagnostic.array().parse(f.diagnostics)},reusedFiles:reused as string[]};
+      controls:ControlNode.array().parse(f.controls),edges:Edge.array().parse(f.edges),diagnostics:Diagnostic.array().parse(f.diagnostics)},reusedFiles:reused as string[],closedWorld:language==="ts"&&result.closedWorld===true};
   }catch{throw new WorkerFailure("WORKER_PROTOCOL");}
 }
 export function runStaticWorker(files:AnalyzerInput[],configs:Map<string,string>,overrides:Partial<WorkerBudget>={}):Facts {
@@ -53,4 +54,8 @@ export function runPythonWorker(files:AnalyzerInput[],overrides:Partial<WorkerBu
 
 export function runSelectivePythonWorker(files:AnalyzerInput[],reuseFiles:string[],reuseConnected=false){
   return runWorker(files,new Map(),{},"python",reuseFiles,reuseConnected);
+}
+
+export function runSelectiveStaticWorker(files:AnalyzerInput[],configs:Map<string,string>,reuseFiles:string[]){
+  return runWorker(files,configs,{},"ts",reuseFiles);
 }

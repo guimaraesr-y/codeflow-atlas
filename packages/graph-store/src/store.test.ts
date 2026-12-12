@@ -458,3 +458,97 @@ test("Python connected reuse closes over transitive imports, cycles and changed 
     assert.deepEqual(normalized(split.graph),normalized(indexWorkspace(workspace)));
   }finally{store.close();}
 });
+
+test("TS selective components preserve connected imports, shared boundaries and topology",t=>{
+  const {workspace,cache}=setup(t);
+  for(const [file,source] of [
+    ["a.ts","import {b} from './b.js'; export function a(){return b()}"],
+    ["b.ts","export {c as b} from './c.js'"],
+    ["c.ts","export function c(){unknown(); return 1}"],
+    ["x.ts","import {y} from './y.js'; export function x(){return y()}"],
+    ["y.ts","export function y(){unknown(); return 2}"],
+    ["free.ts","export function free(){return 3}"],
+  ])writeFileSync(join(workspace,file!),source!);
+  const store=new GraphStore(workspace,cache);
+  try{
+    indexWithCache(workspace,store);
+    writeFileSync(join(workspace,"c.ts"),"export function c(){unknown(); return 4}");
+    const first=indexWithCache(workspace,store);
+    assert.equal(first.stats.tsFilesReused,3);
+    assert.deepEqual(normalized(first.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,"c.ts"),"import {x} from './x.js'; export function c(){return x()}");
+    const joined=indexWithCache(workspace,store);
+    assert.equal(joined.stats.tsFilesReused,1);
+    assert.deepEqual(normalized(joined.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,"c.ts"),"export function c(){return 5}");
+    const split=indexWithCache(workspace,store);
+    assert.equal(split.stats.tsFilesReused,3);
+    assert.deepEqual(normalized(split.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,"new.ts"),"export function added(){}");
+    const added=indexWithCache(workspace,store);
+    assert.equal(added.stats.tsFilesReused,undefined);
+    assert.deepEqual(normalized(added.graph),normalized(indexWorkspace(workspace)));
+    const full=indexWithCache(workspace,store,{full:true});
+    assert.equal(full.stats.tsFilesReused,undefined);
+    assert.deepEqual(normalized(full.graph),normalized(added.graph));
+  }finally{store.close();}
+});
+test("TS selective planner falls back for global scope, declarations, dynamic imports and project config",t=>{
+  const {workspace,cache}=setup(t);
+  writeFileSync(join(workspace,"a.ts"),"export function a(){return 1}");
+  writeFileSync(join(workspace,"b.ts"),"export function b(){return 2}");
+  const store=new GraphStore(workspace,cache);
+  try{
+    indexWithCache(workspace,store);
+    for(const text of [
+      "function b(){return 3}",
+      "export {}; declare global { interface Array<T>{ extra(): T } }",
+      "export function b(){return import('./a.js')}",
+      "export function b(){return require('./a.js')}",
+      "import {f} from './missing.js'; export function b(){return f()}",
+      "import {f} from 'external'; export function b(){return f()}",
+      "/// <reference path='./a.ts' />\nexport function b(){}",
+    ]){
+      writeFileSync(join(workspace,"b.ts"),text);
+      const result=indexWithCache(workspace,store);
+      assert.equal(result.stats.tsFilesReused,0);
+      assert.deepEqual(normalized(result.graph),normalized(indexWorkspace(workspace)));
+      writeFileSync(join(workspace,"b.ts"),"export function b(){return 2}");
+      const restored=indexWithCache(workspace,store);
+      assert.equal(restored.stats.tsFilesReused,undefined);
+      assert.deepEqual(normalized(restored.graph),normalized(indexWorkspace(workspace)));
+    }
+    writeFileSync(join(workspace,"b.ts"),"export function b(){return 5}");
+    writeFileSync(join(workspace,"tsconfig.json"),'{"compilerOptions":{"strict":true}}');
+    indexWithCache(workspace,store);
+    writeFileSync(join(workspace,"b.ts"),"export function b(){return 6}");
+    const configured=indexWithCache(workspace,store);
+    assert.equal(configured.stats.tsFilesReused,undefined);
+    assert.deepEqual(normalized(configured.graph),normalized(indexWorkspace(workspace)));
+  }finally{store.close();}
+});
+
+test("TS closed-world receipt is not retroactive after removing a global shadow",t=>{
+  const {workspace,cache}=setup(t);
+  writeFileSync(join(workspace,"a.ts"),"export function a(){return fetch('https://api.example.test/a')}");
+  writeFileSync(join(workspace,"b.ts"),"export {}; declare global { function fetch(url:string): string }");
+  writeFileSync(join(workspace,"c.ts"),"export function c(){return 1}");
+  const store=new GraphStore(workspace,cache);
+  try{
+    const prior=indexWithCache(workspace,store);
+    assert.ok(!prior.graph.edges.some(e=>e.kind==="http_candidate"));
+    writeFileSync(join(workspace,"b.ts"),"export function b(){return 1}");
+    const restored=indexWithCache(workspace,store);
+    assert.equal(restored.stats.tsFilesReused,undefined);
+    assert.ok(restored.graph.edges.some(e=>e.kind==="http_candidate"));
+    assert.deepEqual(normalized(restored.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,"c.ts"),"export function c(){return 2}");
+    const edit=indexWithCache(workspace,store);
+    assert.equal(edit.stats.tsFilesReused,2);
+    assert.deepEqual(normalized(edit.graph),normalized(indexWorkspace(workspace)));
+    writeFileSync(join(workspace,"x.py"),"def x(): return 1");
+    const other=indexWithCache(workspace,store);
+    assert.deepEqual(other.stats.reused,["ts"]);
+    assert.deepEqual(normalized(other.graph),normalized(indexWorkspace(workspace)));
+  }finally{store.close();}
+});

@@ -1,4 +1,5 @@
 import ts from "typescript";
+export {reusableTypeScriptFiles} from "./selective.js";
 import {objectCandidates} from "./object-candidates.js";
 import {commonJSCandidates} from "./commonjs.js";
 import {buildCFG} from "./cfg.js";

@@ -1,13 +1,13 @@
 import {Graph,type Diagnostic,type IndexProgress,type IndexPartition} from "@codeflow/contracts";
 import type {Facts} from "@codeflow/analyzer-ts";
-import {runStaticWorker,runPythonWorker,runSelectivePythonWorker,WorkerFailure} from "./worker-runner.js";
+import {runStaticWorker,runSelectiveStaticWorker,runPythonWorker,runSelectivePythonWorker,WorkerFailure} from "./worker-runner.js";
 import {discover,sha,type Limits,type InputFile,type Discovery} from "./discovery.js";
 import {findPython} from "./python-runtime.js";
 import {linkHTTP} from "./integrations.js";
 export {discover,readIndexedSource} from "./discovery.js";
 export {findPython} from "./python-runtime.js";
 
-const version="index-0.15";
+const version="index-0.16";
 type Partition="ts"|"python";
 export interface PartitionReader {
   rootKey:string;
@@ -19,7 +19,7 @@ export interface PartitionReader {
 export interface SnapshotCache extends PartitionReader {
   publish(graph:Graph,parts:IndexPartition[],fingerprint?:string):Graph;
 }
-export interface CacheStats {reused:Partition[];analyzed:Partition[];published:boolean;snapshotReused?:boolean;pythonFilesReused?:number}
+export interface CacheStats {reused:Partition[];analyzed:Partition[];published:boolean;snapshotReused?:boolean;pythonFilesReused?:number;tsFilesReused?:number}
 function empty():Facts{return {sources:[],symbols:[],boundaries:[],controls:[],edges:[],diagnostics:[]};}
 function verified(raw:unknown,files:InputFile[]):Facts{
   const facts=raw as Facts;
@@ -45,7 +45,7 @@ function analyze(files:InputFile[],runner:()=>Facts,language:string):Facts{
         message:language+" analyzer failed; no unverified facts retained",recoverable:true}]};
   }
 }
-function reusePython(files:InputFile[],prior:Facts):{facts:Facts;count:number}|undefined{
+function reuseComponents(language:Partition,files:InputFile[],prior:Facts,configs:Map<string,string>):{facts:Facts;count:number;closedWorld:boolean}|undefined{
   const known=new Map(prior.sources.map(s=>[s.fileId,s]));
   const candidates=files.filter(f=>known.get(f.source.fileId)?.contentHash===f.source.contentHash&&
     known.get(f.source.fileId)?.relativePath===f.source.relativePath).map(f=>f.source.fileId);
@@ -53,9 +53,10 @@ function reusePython(files:InputFile[],prior:Facts):{facts:Facts;count:number}|u
   // Connected reuse is allowed only when the module inventory is unchanged.
   // Add/delete/rename retain the previous, stricter isolated-file planner.
   const sameInventory=files.length===known.size&&files.every(f=>known.get(f.source.fileId)?.relativePath===f.source.relativePath);
-  const result=runSelectivePythonWorker(files,candidates,sameInventory);
+  if(language==="ts"&&!sameInventory)return undefined;
+  const result=language==="python"?runSelectivePythonWorker(files,candidates,sameInventory):runSelectiveStaticWorker(files,configs,candidates);
   const omitted=new Set(result.reusedFiles);
-  if(!omitted.size)return {facts:verified(result.facts,files),count:0};
+  if(!omitted.size)return {facts:verified(result.facts,files),count:0,closedWorld:result.closedWorld};
   const fresh=verified(result.facts,files.filter(f=>!omitted.has(f.source.fileId)));
   if(fresh.diagnostics.length||fresh.sources.some(s=>s.parseStatus!=="parsed"))return undefined;
   const symbols=prior.symbols.filter(s=>omitted.has(s.fileId));
@@ -75,15 +76,23 @@ function reusePython(files:InputFile[],prior:Facts):{facts:Facts;count:number}|u
   // Unreferenced boundaries are unusual but cannot be reconstructed safely.
   const allReferenced=new Set(prior.edges.flatMap(e=>[e.fromId,e.toId]));
   if(prior.boundaries.some(b=>!allReferenced.has(b.id)))return undefined;
+  // TS boundary IDs are shared across files. Deduplicate identical records,
+  // reject any inconsistent collision instead of choosing one arbitrarily.
+  const mergedBoundaries=new Map(fresh.boundaries.map(b=>[b.id,b]));
+  for(const b of prior.boundaries)if(usedBoundaries.has(b.id)){
+    const existing=mergedBoundaries.get(b.id);
+    if(existing&&JSON.stringify(existing)!==JSON.stringify(b))return undefined;
+    mergedBoundaries.set(b.id,b);
+  }
   const merged:Facts={sources:[...fresh.sources,...prior.sources.filter(s=>omitted.has(s.fileId))],
     symbols:[...fresh.symbols,...symbols],controls:[...fresh.controls,...controls],
-    boundaries:[...fresh.boundaries,...prior.boundaries.filter(b=>usedBoundaries.has(b.id))],
+    boundaries:[...mergedBoundaries.values()],
     edges:[...fresh.edges,...edges],diagnostics:[]};
   if(merged.controls.length>100000)return undefined;
   // Keep conservative output budget including Python's ASCII escaping.
   const json=JSON.stringify({protocolVersion:1,facts:merged,reusedFiles:[]});
   if(Buffer.byteLength(json)+6*(json.match(/[^\x00-\x7f]/g)?.length??0)>128*1024*1024)return undefined;
-  return {facts:verified(merged,files),count:omitted.size};
+  return {facts:verified(merged,files),count:omitted.size,closedWorld:result.closedWorld};
 }
 const order=(a:string,b:string)=>a<b?-1:a>b?1:0;
 function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:PartitionReader,full=false,progress?:(event:IndexProgress)=>void,allowSnapshotReuse=false){
@@ -123,34 +132,41 @@ function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:PartitionReade
     // pass; keep the full snapshot fingerprint and integration recomputation.
     // Retain discovery limits in the key and never reuse partial discovery.
     const inputs=language==="python"?["python-input-v2",Object.entries(limits).sort(([a],[b])=>order(a,b))]:configHash;
-    const keyFor=(items:InputFile[])=>sha(JSON.stringify([version,d.rootKey,language,runtime,inputs,manifest(items)]));
+    const keyFor=(items:InputFile[],closedWorld=false)=>sha(JSON.stringify([version,d.rootKey,language,runtime,inputs,manifest(items),...(closedWorld?["ts-closed-world-v1"]:[])]));
     const key=keyFor(files);
+    const canProveTS=language==="ts"&&!d.configs.size;
     if(cache&&!full&&!d.partial&&runtime!=="unavailable"){
-      const entry=cache.readPartitionEntry?.(language,key);
-      const raw=cache.readPartitionEntry?entry?.facts:cache.readPartition(language,key);
-      if(raw!==undefined){
-        const facts=verified(raw,files);
-        if(facts.sources.every(s=>s.parseStatus==="parsed")&&!facts.diagnostics.length){
-          stats.reused.push(language);
-          // The writer must recheck this exact digest inside its transaction.
-          parts.push(entry?{language,key,retainedDigest:entry.digest}:{language,key,facts});
-          return facts;
+      for(const lookupKey of canProveTS?[keyFor(files,true),key]:[key]){
+        const entry=cache.readPartitionEntry?.(language,lookupKey);
+        const raw=cache.readPartitionEntry?entry?.facts:cache.readPartition(language,lookupKey);
+        if(raw!==undefined){
+          const facts=verified(raw,files);
+          if(facts.sources.every(s=>s.parseStatus==="parsed")&&!facts.diagnostics.length){
+            stats.reused.push(language);
+            // The writer must recheck this exact digest inside its transaction.
+            parts.push(entry?{language,key:lookupKey,retainedDigest:entry.digest}:{language,key:lookupKey,facts});
+            return facts;
+          }
         }
       }
     }
     stats.analyzed.push(language);
-    let selective:Facts|undefined;
-    if(language==="python"&&cache?.readPreviousPartition&&!full&&!d.partial&&runtime!=="unavailable"){
+    let selective:Facts|undefined,tsClosed=false;
+    if((language==="python"||canProveTS)&&cache?.readPreviousPartition&&!full&&!d.partial&&runtime!=="unavailable"){
       const previous=cache.readPreviousPartition(language);
       if(previous){
         const prior=previous.facts as Facts;
         const oldFiles=prior.sources.map(source=>({source}));
-        if(previous.key===keyFor(oldFiles)){
+        if(previous.key===keyFor(oldFiles,language==="ts")){
           const validated=verified(prior,oldFiles);
           if(!validated.diagnostics.length&&validated.sources.every(s=>s.parseStatus==="parsed")){
             try{
-              const reused=reusePython(files,validated);
-              if(reused){selective=reused.facts;stats.pythonFilesReused=reused.count;}
+              const reused=reuseComponents(language,files,validated,d.configs);
+              if(reused){
+                selective=reused.facts;
+                if(language==="python")stats.pythonFilesReused=reused.count;
+                else {stats.tsFilesReused=reused.count;tsClosed=reused.closedWorld;}
+              }
             }catch{
               // A malformed or incomplete selective result is never accepted.
               // Retry the ordinary bounded worker; cache integrity errors above
@@ -160,8 +176,16 @@ function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:PartitionReade
         }
       }
     }
-    const facts=selective??analyze(files,runner,language);
-    parts.push({language,key,facts});
+    // Prove eligibility on the initial/full cached run too. The proof is
+    // encoded in the partition key, so an unsafe prior cannot be reused
+    // even if the current edit removes the unsafe global declaration.
+    const checkedRunner=canProveTS&&cache&&!d.partial?()=>{
+      const result=runSelectiveStaticWorker(files,d.configs,[]);
+      tsClosed=result.closedWorld;
+      return result.facts;
+    }:runner;
+    const facts=selective??analyze(files,checkedRunner,language);
+    parts.push({language,key:tsClosed?keyFor(files,true):key,facts});
     return facts;
   }
   progress?.({phase:"typescript",files:js.length});
