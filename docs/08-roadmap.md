@@ -25,5 +25,5 @@ V1 instalável Windows/Linux; CLI, web local, docs de instalação/uso, catálog
 
 - Revisão proposta: v0.1 (2026-12-08).
 - Aprovação: explícita pelo proprietário em 2026-12-08.
-- Implementação: PRs #1-58 integrados (7ecdb72); ciclo 9f: descoberta com buffering e hash one-shot, validacao unica de fatos no limite do worker sem remover verificacoes. Pendentes: granularidade Python para inventario alterado, componentes JS/TS com projetos/configs, meta 3s/10k, mixins, oracle >=200 sites por linguagem incluindo TypeScript real, auditorias manual e final. Distribuição adiada.
+- Implementação: PRs #1-59 integrados (f1e9a47); ciclo 9g: oracle TypeScript real com 107 chamadas anotadas no ufo, correcao do resolver implicito de module configurado. Pendentes: granularidade Python para inventario alterado, componentes JS/TS com projetos/configs, meta 3s/10k, mixins, oracle >=200 sites por linguagem (TypeScript real iniciado), auditorias manual e final. Distribuição adiada.
 - Pendências não bloqueantes de revisão: marca definitiva, licença/distribuição, versões e driver SQLite a validar no ciclo adequado.

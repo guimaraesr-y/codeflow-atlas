@@ -39,3 +39,5 @@
 - Cycle 9e: initial selective TypeScript component reuse for plain explicit modules without project config; static relative imports/reexports, shared boundary merge, full fallback for unsupported shapes; index-0.16.
 
 - Cycle 9f: buffered discovery, one-shot SHA-256, reusable UTF-8 decoder and ctime check; eliminate duplicate worker fact schema parsing while retaining strict graph validation and cache/merge checks.
+
+- Cycle 9g: honor implicit module resolution for explicitly configured TypeScript module kind; retain Atlas defaults without explicit module options, respect overrides and inherited config. Pinned ufo oracle with 107 annotated internal call/constructor sites, explicit partial-index audit; ts-0.9/index-0.17.
