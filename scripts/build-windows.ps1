@@ -8,10 +8,22 @@ $Output = [IO.Path]::GetFullPath($Output)
 $InnoCompiler = [IO.Path]::GetFullPath($InnoCompiler)
 if (Test-Path -LiteralPath $Output) { throw 'Output must be a new directory' }
 if (!(Test-Path -LiteralPath $InnoCompiler -PathType Leaf)) { throw 'ISCC.exe required' }
-$python = (Get-Command python -CommandType Application).Source
-$node = (Get-Command node -CommandType Application).Source
-$pnpm = (Get-Command pnpm).Source
-if ((& $pnpm --version) -ne '10.20.0') { throw 'pnpm 10.20.0 required' }
+# Get-Command with a command type can return every matching executable.
+# Respect PATH precedence and never invoke an array of executable paths.
+function Resolve-BuildTool([string]$Name) {
+  $command = Get-Command $Name -CommandType Application -ErrorAction Stop | Select-Object -First 1
+  if (!$command -or !(Test-Path -LiteralPath $command.Source -PathType Leaf)) {
+    throw "Build tool not found: $Name"
+  }
+  return [string]$command.Source
+}
+$python = Resolve-BuildTool 'python.exe'
+$node = Resolve-BuildTool 'node.exe'
+$pnpm = Resolve-BuildTool 'pnpm.cmd'
+$pythonVersion = & $python -I -S -B -c "import sys,struct; print(str(sys.version_info.major)+'.'+str(sys.version_info.minor)+':'+str(struct.calcsize('P')*8))"
+if ($LASTEXITCODE -ne 0 -or $pythonVersion -ne '3.13:64') { throw 'CPython 3.13 x64 required first on PATH' }
+if ((& $node --version) -ne 'v22.23.2' -or $LASTEXITCODE -ne 0) { throw 'Node 22.23.2 required first on PATH' }
+if ((& $pnpm --version) -ne '10.20.0' -or $LASTEXITCODE -ne 0) { throw 'pnpm 10.20.0 required first on PATH' }
 New-Item -ItemType Directory -Path $Output | Out-Null
 $archive = Join-Path $Output 'runtime.zip'
 $stage = Join-Path $Output 'stage'

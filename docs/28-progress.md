@@ -61,3 +61,7 @@ pública automática. Ver docs/26-distribution.md.
 ## 10a - Resultado local
 
 Candidato Windows x64 compilado no H4RYAN: CodeFlowAtlas-Setup-0.1.0-win-x64.exe, 39513829 bytes, SHA-256 9f971c4b4a7cb66e0f7b78faefbb9659430f5a954b676efe1ccf2b4eb7a8812b (build local, nao assinado; outros builds podem ter hashes diferentes). Inno Setup 6.7.4 portable verificado pelo SHA-256 do asset oficial. Smoke de ambos os layouts com PATH isolado: doctor ok (Node 22.23.2/Python 3.13.6), 3 fontes, SQLite equivalente, host web loopback pronto/encerrado, GUI Tk inicializada. CI local 116/116, doctor ok. O primeiro smoke falhou por capitalizacao SYSTEMROOT no ambiente Python/Windows; corrigido e repetido com sucesso. Instalador compilado depois de recompilar path-helper; nenhuma instalacao Atlas ou mudanca de PATH/registry foi realizada no PC. Gate de instalacao/desinstalacao real e PATH persistente reservado ao runner Windows descartavel.
+
+### 10a - CI correction
+
+First hosted packaging run 48967229794 failed before staging: PowerShell Get-Command returned three Python executables and the build invoked the array as a command. Resolve each build tool to a single application in PATH order, explicitly use pnpm.cmd, and check runtime versions before creating output. Both ordinary CI jobs passed. The installer integration gate remains mandatory.
