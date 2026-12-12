@@ -82,3 +82,9 @@ A amostra passou de 20 para 31 sites, adicionando chamadas locais, método proto
 | Flask | 12 | 0 | 0 | 2 | 0 |
 
 31/31 classificações/destinos anotados correspondem à expectativa, incluindo stream_with_context:110 -> implementação:63. Não se trata de ganho de recall geral de Express: uma expectativa anterior foi corrigida e a amostra expandida. Amostra de conveniência, não certificação estatística; Q-02 permanece aberto (>=200 sites por linguagem e TypeScript real). Sem execução/import/instalação de código alvo. Mixins e invalidação fina ainda pendentes.
+
+## 9g - Primeiro oracle TypeScript real: ufo
+
+Repositorio https://github.com/unjs/ufo, commit f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6. Checkout limpo, sem executar/importar/instalar codigo alvo. 107 sites internos de chamadas e construtores anotados por leitura das fontes src/, incluindo overload de hasProtocol, imports cruzados, recursao e chamadas aninhadas. Baseline ts-0.8: 40 corretos, 0 incorretos, 67 faltas (recall 37,38%). Causa predominante: module ESNext sem moduleResolution herdava NodeNext, contrariando o default Classic do compilador fixado. ts-0.9: 107 corretos, 0 incorretos, 0 faltas.
+
+O snapshot do corpus continua parcial: 22/22 fontes parsed, aviso CONFIG_UNASSIGNED para 15 arquivos fora do include src do tsconfig, e informacao EXCLUDED. O oracle aceita somente esse diagnostico exato e restringe anotacoes ao src; nao certifica indexacao completa nem qualidade dos testes fora do projeto. Amostra de conveniencia de positivos, nao estimativa de precisao/recall geral. Gate Q-02 de 200 sites reais por linguagem ainda aberto. Reproduzir: node benchmarks/semantic-oracle.mjs ufo UFO_PATH.

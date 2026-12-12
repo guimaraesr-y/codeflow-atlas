@@ -11,8 +11,23 @@ const ROOT="/workspace";
 const norm=(p:string)=>posix.normalize(p.replaceAll("\\","/"));
 const inside=(p:string)=>p===ROOT||p.startsWith(ROOT+"/");
 const defaultOptions:ts.CompilerOptions={target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.NodeNext,moduleResolution:ts.ModuleResolutionKind.NodeNext,jsx:ts.JsxEmit.Preserve,allowJs:true};
+// Preserve the Atlas NodeNext fallback for absent module options, but
+// honor the pinned compiler's implicit resolver when a project specifies
+// module and leaves moduleResolution unspecified (including inherited options).
+function implicitResolution(module:ts.ModuleKind):ts.ModuleResolutionKind{
+  switch(module){
+    case ts.ModuleKind.CommonJS:return ts.ModuleResolutionKind.Node10;
+    case ts.ModuleKind.Node16:
+    case ts.ModuleKind.Node18:
+    case ts.ModuleKind.Node20:return ts.ModuleResolutionKind.Node16;
+    case ts.ModuleKind.NodeNext:return ts.ModuleResolutionKind.NodeNext;
+    case ts.ModuleKind.Preserve:return ts.ModuleResolutionKind.Bundler;
+    default:return ts.ModuleResolutionKind.Classic;
+  }
+}
 function safeOptions(o:ts.CompilerOptions):ts.CompilerOptions {
-  return {...defaultOptions,...o,allowJs:true,noLib:true,noEmit:true,skipLibCheck:true,noResolve:false,plugins:[],incremental:false,composite:false};
+  const moduleResolution=o.moduleResolution??(o.module===undefined?ts.ModuleResolutionKind.NodeNext:implicitResolution(o.module));
+  return {...defaultOptions,...o,moduleResolution,allowJs:true,noLib:true,noEmit:true,skipLibCheck:true,noResolve:false,plugins:[],incremental:false,composite:false};
 }
 type Manifest={name?:unknown,type?:unknown,main?:unknown,dependencies?:unknown,devDependencies?:unknown,peerDependencies?:unknown,optionalDependencies?:unknown,workspaces?:unknown};
 const record=(x:unknown):Record<string,unknown>=>x!==null&&typeof x==="object"&&!Array.isArray(x)?x as Record<string,unknown>:{};

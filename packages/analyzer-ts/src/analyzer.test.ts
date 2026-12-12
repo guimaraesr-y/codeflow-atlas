@@ -415,3 +415,26 @@ test("CommonJS constructors distinguish direct imports from runtime-configurable
   assert.ok(g.edges.some(e=>e.fromId===configured.id&&e.kind==="constructs"&&e.resolution==="unresolved"));
   assert.ok(!g.edges.some(e=>e.fromId===configured.id&&e.toId===view.id&&e.kind==="constructs"));
 });
+
+test("explicit module option uses compiler implicit resolver, inherited config and explicit override",()=>{
+  const files=[src("src/a.ts","export function f():void {}"),src("src/b.ts","import {f} from './a'; export function g(){f();}")];
+  const configs=new Map([
+    ["tsconfig.json",JSON.stringify({extends:"./tsconfig.base.json",include:["src"]})],
+    ["tsconfig.base.json",JSON.stringify({compilerOptions:{module:"ESNext"}})],
+    ["package.json",JSON.stringify({type:"module"})],
+  ]);
+  const check=(g:ReturnType<typeof analyzeTypeScript>,expected:boolean)=>{
+    const f=g.symbols.find(s=>s.name==="f")!;
+    assert.equal(g.edges.some(e=>e.kind==="calls"&&e.toId===f.id&&e.resolution==="resolved"),expected);
+    assert.equal(g.edges.some(e=>e.kind==="imports"&&e.resolution==="resolved"),expected);
+  };
+  check(analyzeTypeScript(files,configs),true);
+  configs.set("tsconfig.base.json",JSON.stringify({compilerOptions:{module:"NodeNext",moduleResolution:"NodeNext"}}));
+  check(analyzeTypeScript(files,configs),false);
+  configs.set("tsconfig.base.json",JSON.stringify({compilerOptions:{module:"ESNext",moduleResolution:"Bundler"}}));
+  check(analyzeTypeScript(files,configs),true);
+  configs.set("tsconfig.base.json",JSON.stringify({compilerOptions:{module:"CommonJS"}}));
+  check(analyzeTypeScript(files,configs),true);
+  configs.set("tsconfig.base.json",JSON.stringify({compilerOptions:{module:"Preserve"}}));
+  check(analyzeTypeScript(files,configs),true);
+});

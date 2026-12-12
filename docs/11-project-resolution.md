@@ -24,3 +24,7 @@ No Windows local: 30 testes, lint e typecheck aprovados; auditoria de dependênc
 ## Decisão
 
 Usar host virtual e opções por arquivo, em vez de abrir cada projeto no disco. A escolha preserva contenção e evita duplicar símbolos; o custo é não modelar integralmente diferenças semânticas entre projetos. Usar subprocesso para isolar falhas e impor prazo, sem afirmar sandbox completo.
+
+## 9g - Resolucao implicita por module
+
+Quando compilerOptions.module esta presente (inclusive herdado) e moduleResolution nao, aplicar a regra da versao TypeScript 5.9.3: CommonJS/Node10, Node16/18/20/Node16, NodeNext/NodeNext, Preserve/Bundler, demais/Classic. Configuracao explicita de moduleResolution prevalece. Sem module explicito, manter o fallback Atlas NodeNext anterior. O host segue inteiramente virtual; nenhuma instalacao ou execucao de dependencias. ts-0.9/index-0.17 invalida cache anterior.
