@@ -1,0 +1,63 @@
+# 28 - Estado consolidado e retomada
+
+Data: 2026-12-12. Baseline integrada: main d27f169 (PRs #1-61).
+Atualizar este documento a cada batch com PRs, gates, métricas e próximos passos.
+Histórico detalhado no CHANGELOG e docs/08.
+
+## Produto disponível
+
+| Área | Estado |
+| --- | --- |
+| CLI | doctor, index, search, flow, path, cfg, files, entries, diagnostics, open |
+| Análise | JS/TS/Python estática; imports, chamadas, herança, CFG, evidências e fronteiras |
+| Frameworks | Express, Nest, Next, React, FastAPI, Flask, Django, Celery (cobertura parcial) |
+| Persistência | SQLite local, snapshots imutáveis, retenção, cache opt-in, reuso por linguagem e componentes |
+| Interface | API loopback autenticada, React Flow, pesquisa, filtros, fonte, recortes/exportação, reindexação cancelável |
+| Desktop | Launcher CustomTkinter nativo; explorador no navegador |
+| Distribuição anterior | ZIP privado Windows/Linux, com runtimes externos exigidos |
+
+## Batches recentes integrados
+
+| PR | Entrega |
+| --- | --- |
+| #54 | Publicação incremental por partição |
+| #55 | Chave Python isolada dos JSONs de projeto |
+| #56 | Reuso Python de arquivos isolados |
+| #57 | Componentes Python conectados |
+| #58 | Componentes TS fechados, prova de elegibilidade e fallback |
+| #59 | Descoberta segura e validação de workers |
+| #60 | Oracle TypeScript real e moduleResolution implícito |
+| #61 | Validação relacional de merge e republicação SQLite |
+
+## Evidências
+
+CI local Windows: 116/116 testes; checks Windows/Linux verdes em #61.
+Oracle real: Express 17/17, Flask 14/14, ufo 107/107 (138 sítios);
+ufo tem snapshot parcial com CONFIG_UNASSIGNED fora de src. Não é gate
+Q-02 completo nem estimativa geral de precisão.
+Benchmark sintético 10k, 994k LOC, H4RYAN Windows, uma rodada por cenário:
+cold 19,40 s; cache sem edição 5,50 s; edição TS 10,59 s vs full 18,38 s;
+4990/5000 TS e partição Python reaproveitados; snapshots equivalentes.
+Meta incremental 3 s aberta; RSS agregado e cinco rodadas cold pendentes.
+
+## Nova prioridade: distribuição Windows (10a)
+
+Autorizada em 2026-12-12: executáveis Windows, instalação completa ou somente
+CLI, com opção de adicionar codeflow ao PATH do usuário. Preservar Linux,
+local-first, nenhum admin, nenhuma telemetria ou execução do projeto alvo.
+Candidato privado, sem alteração de licença/visibilidade nem publicação
+pública automática. Ver docs/26-distribution.md.
+
+## Backlog preservado
+
+- 9i: descoberta segura com paralelismo limitado; 3 s/10k.
+- 9j: reuso JS/TS configurado, granularidade Python com inventário alterado.
+- 9k: prototypes/mixins e dispatch conservador.
+- 9l: ampliar oracle real por linguagem (>=200 sites e negativos).
+- 9m: auditoria manual UX, cobertura, segurança, RSS agregado, instalação limpa.
+- Distribuição: Windows x64, depois Linux, assinatura, licença e updates.
+  Não promover preview a V1 sem gates finais.
+
+## 10a - Resultado local
+
+Candidato Windows x64 compilado no H4RYAN: CodeFlowAtlas-Setup-0.1.0-win-x64.exe, 39513829 bytes, SHA-256 9f971c4b4a7cb66e0f7b78faefbb9659430f5a954b676efe1ccf2b4eb7a8812b (build local, nao assinado; outros builds podem ter hashes diferentes). Inno Setup 6.7.4 portable verificado pelo SHA-256 do asset oficial. Smoke de ambos os layouts com PATH isolado: doctor ok (Node 22.23.2/Python 3.13.6), 3 fontes, SQLite equivalente, host web loopback pronto/encerrado, GUI Tk inicializada. CI local 116/116, doctor ok. O primeiro smoke falhou por capitalizacao SYSTEMROOT no ambiente Python/Windows; corrigido e repetido com sucesso. Instalador compilado depois de recompilar path-helper; nenhuma instalacao Atlas ou mudanca de PATH/registry foi realizada no PC. Gate de instalacao/desinstalacao real e PATH persistente reservado ao runner Windows descartavel.
