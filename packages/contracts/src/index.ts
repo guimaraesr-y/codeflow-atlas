@@ -86,32 +86,40 @@ export const SavedView = z.strictObject({
   filters: attrs, depth: z.int().min(0).max(100), selection: id.nullable(),
   viewport: z.strictObject({ x: z.number(), y: z.number(), zoom: z.number().positive() }), name: z.string().min(1),
 });
-export const Graph = z.strictObject({
+const GraphShape = z.strictObject({
   snapshot: Snapshot, sources: z.array(Source), symbols: z.array(SymbolNode),
   boundaries: z.array(Boundary), controls: z.array(ControlNode),
   edges: z.array(Edge), diagnostics: z.array(Diagnostic),
-}).superRefine((g, ctx) => {
-  const fail = (message: string) => ctx.addIssue({code:"custom", message});
-  const sources = new Map(g.sources.map(s => [s.fileId, s]));
-  const symbols = new Map(g.symbols.map(s => [s.id, s]));
-  const controls = new Map(g.controls.map(s => [s.id, s]));
-  const allIds = [...sources.keys(), ...g.symbols.map(s => s.id), ...g.boundaries.map(s => s.id), ...g.controls.map(s => s.id), ...g.edges.map(e => e.id)];
-  if (sources.size !== g.sources.length || new Set(allIds).size !== allIds.length) fail("Duplicate graph ID");
-  if (new Set(g.sources.map(s => s.relativePath)).size !== g.sources.length) fail("Duplicate source path");
+});
+export type Graph = z.infer<typeof GraphShape>;
+// Shared relational checks. Shape validation is still mandatory at all
+// external boundaries. The typed merge path combines already parsed records.
+function graphRelations(g:Graph,fail:(message:string)=>void){
+  const sources=new Map<string,Source>(),symbols=new Map<string,SymbolNode>(),controls=new Map<string,z.infer<typeof ControlNode>>();
+  const nodes=new Set<string>(),paths=new Set<string>();
+  let duplicate=false,duplicatePath=false;
+  const addNode=(id:string)=>{if(nodes.has(id))duplicate=true;nodes.add(id);};
   const counts = { parsed: 0, partial: 0, failed: 0, skipped: 0 };
-  for (const s of g.sources) counts[s.parseStatus]++;
+  for(const s of g.sources){
+    addNode(s.fileId);sources.set(s.fileId,s);counts[s.parseStatus]++;
+    if(paths.has(s.relativePath))duplicatePath=true;paths.add(s.relativePath);
+  }
+  for(const s of g.symbols){addNode(s.id);symbols.set(s.id,s);}
+  for(const b of g.boundaries)addNode(b.id);
+  for(const c of g.controls){addNode(c.id);controls.set(c.id,c);}
+  if(duplicatePath)fail("Duplicate source path");
   for (const kind of ["parsed", "partial", "failed", "skipped"] as const) {
     if (counts[kind] !== g.snapshot.coverage[kind]) fail("Source coverage mismatch: " + kind);
   }
   if (g.snapshot.status === "complete" && (counts.partial || counts.failed || counts.skipped)) fail("Complete snapshot contains incomplete sources");
-  const nodes = new Set([...sources.keys(), ...symbols.keys(), ...controls.keys(), ...g.boundaries.map(b=>b.id)]);
+
   for (const s of g.symbols) {
     if (!sources.has(s.fileId)) fail("Missing symbol source: " + s.id);
     if (s.parentId !== null && (!symbols.has(s.parentId) || s.parentId === s.id)) fail("Invalid parent: " + s.id);
   }
-  const visited = new Set<string>();
+  const visited = new Set<string>(),chain=new Set<string>();
   for (const s of g.symbols) {
-    const chain = new Set<string>();
+    if(visited.has(s.id))continue;
     let current: SymbolNode | undefined = s;
     while (current && !visited.has(current.id)) {
       if (chain.has(current.id)) { fail("Symbol parent cycle: " + s.id); break; }
@@ -119,6 +127,7 @@ export const Graph = z.strictObject({
       current = current.parentId === null ? undefined : symbols.get(current.parentId);
     }
     for (const member of chain) visited.add(member);
+    chain.clear();
   }
   const cfgCounts=new Map<string,{entry:number;exit:number}>();
   for(const n of g.controls){
@@ -129,7 +138,10 @@ export const Graph = z.strictObject({
     cfgCounts.set(n.ownerSymbolId,c);
   }
   for(const [owner,c] of cfgCounts)if(c.entry!==1||c.exit<1)fail("CFG requires one entry and at least one exit: "+owner);
+  const edgeIds=new Set<string>();
   for (const e of g.edges) {
+    if(nodes.has(e.id)||edgeIds.has(e.id))duplicate=true;
+    edgeIds.add(e.id);
     if (!nodes.has(e.fromId) || !nodes.has(e.toId)) fail("Missing edge endpoint: " + e.id);
     for (const v of e.evidence) if (sources.get(v.fileId)?.contentHash !== v.sourceHash) fail("Evidence source mismatch: " + e.id);
     if (e.kind.startsWith("control_")) {
@@ -144,9 +156,14 @@ export const Graph = z.strictObject({
       fail("Non-control edge references CFG node: "+e.id);
     }
   }
+  if(duplicate)fail("Duplicate graph ID");
   for (const d of g.diagnostics) if (d.fileId !== undefined && !sources.has(d.fileId)) fail("Missing diagnostic source");
-});
-export type Graph = z.infer<typeof Graph>;
+}
+export const Graph=GraphShape.superRefine((g,ctx)=>graphRelations(g,message=>ctx.addIssue({code:"custom",message})));
+// Only for compositions of validated records, not a replacement for Graph.parse.
+export function assertValidatedGraphRelations(g:Graph):void{
+  graphRelations(g,message=>{throw new Error(message);});
+}
 export type SymbolNode = z.infer<typeof SymbolNode>;
 export type Edge = z.infer<typeof Edge>;
 export type Source = z.infer<typeof Source>;

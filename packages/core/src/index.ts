@@ -1,6 +1,6 @@
 import {Graph,type Diagnostic,type IndexProgress,type IndexPartition} from "@codeflow/contracts";
 import type {Facts} from "@codeflow/analyzer-ts";
-import {runStaticWorker,runSelectiveStaticWorker,runPythonWorker,runSelectivePythonWorker,verified,WorkerFailure} from "./worker-runner.js";
+import {runStaticWorker,runSelectiveStaticWorker,runPythonWorker,runSelectivePythonWorker,verified,verifyMergedFacts,WorkerFailure} from "./worker-runner.js";
 import {discover,sha,type Limits,type InputFile,type Discovery} from "./discovery.js";
 import {findPython} from "./python-runtime.js";
 import {linkHTTP} from "./integrations.js";
@@ -76,8 +76,8 @@ function reuseComponents(language:Partition,files:InputFile[],prior:Facts,config
   if(merged.controls.length>100000)return undefined;
   // Keep conservative output budget including Python's ASCII escaping.
   const json=JSON.stringify({protocolVersion:1,facts:merged,reusedFiles:[]});
-  if(Buffer.byteLength(json)+6*(json.match(/[^\x00-\x7f]/g)?.length??0)>128*1024*1024)return undefined;
-  return {facts:verified(merged,files),count:omitted.size,closedWorld:result.closedWorld};
+  if(Buffer.byteLength(json)+(language==="python"?6*(json.match(/[^\x00-\x7f]/g)?.length??0):0)>128*1024*1024)return undefined;
+  return {facts:verifyMergedFacts(merged,files),count:omitted.size,closedWorld:result.closedWorld};
 }
 const order=(a:string,b:string)=>a<b?-1:a>b?1:0;
 function indexDiscovery(d:Discovery,limits:Partial<Limits>,cache?:PartitionReader,full=false,progress?:(event:IndexProgress)=>void,allowSnapshotReuse=false){

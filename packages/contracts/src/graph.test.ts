@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Graph, Span, Source, Edge } from "./index.js";
+import { Graph, Span, Source, Edge, assertValidatedGraphRelations } from "./index.js";
 const hash = "a".repeat(64);
 const span = {start:{line:1,column:1},end:{line:1,column:3}};
 const source = {fileId:"f",relativePath:"src/a.ts",language:"typescript",contentHash:hash,encoding:"utf-8",size:42,parseStatus:"parsed"};
@@ -27,4 +27,19 @@ test("reject incompatible schema and inconsistent coverage",()=>{
   const g=fixture();
   assert.equal(Graph.safeParse({...g,snapshot:{...g.snapshot,schemaVersion:2}}).success,false);
   assert.equal(Graph.safeParse({...g,snapshot:{...g.snapshot,coverage:{...g.snapshot.coverage,eligible:3}}}).success,false);
+});
+
+test("relational validation rejects cross-category and repeated edge IDs",()=>{
+  const g=Graph.parse(fixture());
+  assert.doesNotThrow(()=>assertValidatedGraphRelations(g));
+  for(const bad of [
+    {...g,edges:[{...g.edges[0]!,id:"f"}]},
+    {...g,edges:[g.edges[0]!,g.edges[0]!]},
+    {...g,boundaries:[{id:"s",kind:"unresolved" as const,label:"x",reason:"x"}]},
+    {...g,sources:[g.sources[0]!,{...g.sources[0]!,fileId:"different"}]},
+  ]){
+    assert.equal(Graph.safeParse(bad).success,false);
+    assert.throws(()=>assertValidatedGraphRelations(bad));
+  }
+  assert.equal(Graph.safeParse({...g,edges:[{...g.edges[0]!,attributes:{bad:undefined}}]}).success,false);
 });
