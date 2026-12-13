@@ -69,6 +69,7 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 | [22 — Layout e evidências](docs/22-layout-inspector.md) | Worker ELK e leitura de fonte por evidência |
 | [26 - Distribuição e launcher](docs/26-distribution.md) | ZIP privado, janela nativa e instalação |
 | [27 - Auditoria representativa](docs/27-representative-audit.md) | Express e Flask, resultados e limitações |
+| [28 - Progresso consolidado](docs/28-progress.md) | Estado atual, PRs, métricas e retomada |
 | [AGENTS.md](AGENTS.md) | Contrato dos agentes |
 
 ## Princípios
@@ -77,6 +78,12 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 - Fluxos focados e expansíveis, não uma parede de nós.
 - Análise reproduzível, incremental, extensível e local.
 - Falhas parciais não invalidam o índice inteiro.
+
+## Distribuição Windows (.exe)
+
+Em preparação: instalador privado x64 com modo Desktop + CLI ou somente CLI,
+runtimes privados e opção de PATH por usuário. Veja [distribuição](docs/26-distribution.md).
+Sem publicação pública automática ou assinatura digital nesta etapa.
 
 ## Instalação do candidato privado
 

@@ -43,3 +43,5 @@
 - Cycle 9g: honor implicit module resolution for explicitly configured TypeScript module kind; retain Atlas defaults without explicit module options, respect overrides and inherited config. Pinned ufo oracle with 107 annotated internal call/constructor sites, explicit partial-index audit; ts-0.9/index-0.17.
 
 - Cycle 9h: share graph relational checks with validated component merges, reduce graph ID/parent traversal allocations, and avoid reparsing digest-checked byte-identical snapshot republications; no schema change.
+
+- Distribution 10a: consolidated progress document; Windows x64 private executable payload and component installer, bundled Node/CPython, optional desktop and user PATH. Public release/signing not performed.

@@ -39,7 +39,7 @@ def build(destination):
         if p.is_file():
             add(p.relative_to(ROOT))
     for name in ("docs/10-static-index-preview.md", "docs/15-snapshot-cache.md",
-                 "docs/21-browser-ui.md", "docs/26-distribution.md"):
+                 "docs/21-browser-ui.md", "docs/26-distribution.md", "docs/28-progress.md"):
         add(Path(name))
     files["codeflow.cmd"] = b'@echo off\r\nnode "%~dp0apps\\cli\\dist\\main.js" %*\r\nexit /b %errorlevel%\r\n'
     files["codeflow"] = b'#!/bin/sh\nset -eu\nbase=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec node "$base/apps/cli/dist/main.js" "$@"\n'
