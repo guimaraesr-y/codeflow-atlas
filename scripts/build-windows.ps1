@@ -45,6 +45,7 @@ try {
   & $python scripts/windows-smoke.py $payload; Assert-Exit
   $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
   & $InnoCompiler "/DPayload=$payload" "/DBuildOutput=$release" "/DAppVersion=$version" "$root\scripts\windows\setup.iss"; Assert-Exit
-  & $python -c "import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); files=sorted(p.glob('*.exe')); assert len(files)==1; (p/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name+'\n' for f in files),encoding='ascii')" $release; Assert-Exit
+  & $python scripts/windows-portable.py $payload $release $version; Assert-Exit
+  & $python -c "import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); files=sorted(f for f in p.iterdir() if f.suffix in ('.exe','.zip')); assert len(files)==3; (p/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name+'\n' for f in files),encoding='ascii')" $release; Assert-Exit
 } finally { Pop-Location }
 Write-Output "Private Windows candidate: $release"

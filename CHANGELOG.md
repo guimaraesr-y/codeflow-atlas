@@ -45,3 +45,5 @@
 - Cycle 9h: share graph relational checks with validated component merges, reduce graph ID/parent traversal allocations, and avoid reparsing digest-checked byte-identical snapshot republications; no schema change.
 
 - Distribution 10a: consolidated progress document; Windows x64 private executable payload and component installer, bundled Node/CPython, optional desktop and user PATH. Public release/signing not performed.
+
+- Distribution 10b: Make commands; private Windows portable CLI/full ZIPs and Linux x64 CLI/full tarballs, split DEBs and AppImage, pinned standalone Python/Tcl/Tk and Node, local WinGet manifest generator. Public release gates remain.

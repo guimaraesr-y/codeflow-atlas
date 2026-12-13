@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+SELF=$(readlink -f "$0")
+ROOT=$(CDPATH= cd -- "$(dirname -- "$SELF")/.." && pwd)
+unset NODE_OPTIONS NODE_PATH PYTHONHOME PYTHONPATH
+export LD_LIBRARY_PATH="$ROOT/runtime/python/lib"
+export TCL_LIBRARY="$ROOT/runtime/python/lib/tcl8.6"
+export TK_LIBRARY="$ROOT/runtime/python/lib/tk8.6"
+exec "$ROOT/runtime/python/bin/python3" -I -S -B "$ROOT/apps/launcher/launcher.py" "$@"

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+SELF=$(readlink -f "$0")
+ROOT=$(CDPATH= cd -- "$(dirname -- "$SELF")/.." && pwd)
+unset NODE_OPTIONS NODE_PATH PYTHONHOME PYTHONPATH
+exec "$ROOT/runtime/node/node" "$ROOT/apps/cli/dist/main.js" "$@"
