@@ -48,11 +48,20 @@ jobs:
         run: |
           & scripts/build-windows.ps1 -Output "$env:RUNNER_TEMP\atlas-distribution" -InnoCompiler "$env:RUNNER_TEMP\atlas-inno\compiler\ISCC.exe"
       - name: Install and uninstall both modes in disposable runner
+        timeout-minutes: 12
         shell: pwsh
         run: |
           $setup = Get-ChildItem "$env:RUNNER_TEMP\atlas-distribution\release\*.exe" | Select-Object -First 1
-          python scripts/windows-install-smoke.py $setup.FullName
+          python -u scripts/windows-install-smoke.py $setup.FullName
           if ($LASTEXITCODE -ne 0) { throw 'Installer smoke failed' }
+      - name: Preserve installer diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-windows-install-logs
+          path: ${{ runner.temp }}/atlas-installer-logs/
+          retention-days: 7
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: CodeFlowAtlas-private-windows-x64

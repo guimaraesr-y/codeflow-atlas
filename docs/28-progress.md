@@ -65,3 +65,7 @@ Candidato Windows x64 compilado no H4RYAN: CodeFlowAtlas-Setup-0.1.0-win-x64.exe
 ### 10a - CI correction
 
 First hosted packaging run 48967229794 failed before staging: PowerShell Get-Command returned three Python executables and the build invoked the array as a command. Resolve each build tool to a single application in PATH order, explicitly use pnpm.cmd, and check runtime versions before creating output. Both ordinary CI jobs passed. The installer integration gate remains mandatory.
+
+### 10a - Installer diagnostics
+
+Second hosted run 48988546227 compiled the setup successfully; the job was cancelled during install/uninstall after 25 minutes, without identifying the specific operation. Added per-operation logs, flushed progress, process timeouts/tree termination, disabled Restart Manager prompts in smoke, and explicit uninstall completion checks. No claim of root cause until the next runner produces evidence. No installer ran on H4RYAN.
