@@ -10,11 +10,12 @@ export function minimalEnv():NodeJS.ProcessEnv {
   return env;
 }
 export function findPython():{path:string;version:string}|null {
-  // The installed Windows launcher runs the private Node binary. In that
+  // The installed launcher runs the private Node binary. In that
   // layout use only its sibling Python runtime, never a project/PATH binary.
-  const packaged=process.platform==="win32"&&process.execPath.toLowerCase()===
-    fileURLToPath(new URL("../../../runtime/node/node.exe",import.meta.url)).toLowerCase();
-  const dirs=packaged?[fileURLToPath(new URL("../../../runtime/python/",import.meta.url))]:
+  const win=process.platform==="win32";
+  const packagedNode=fileURLToPath(new URL(win?"../../../runtime/node/node.exe":"../../../runtime/node/node",import.meta.url));
+  const packaged=win?process.execPath.toLowerCase()===packagedNode.toLowerCase():process.execPath===packagedNode;
+  const dirs=packaged?[fileURLToPath(new URL(win?"../../../runtime/python/":"../../../runtime/python/bin/",import.meta.url))]:
     (process.env.PATH??"").split(delimiter).filter(isAbsolute);
   const names=process.platform==="win32"?["python.exe","python3.exe"]:["python3","python"];
   for(const dir of dirs)for(const name of names){

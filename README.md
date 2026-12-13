@@ -79,13 +79,98 @@ Abra uma pasta local, selecione uma rota, função ou classe, explore o subgrafo
 - Análise reproduzível, incremental, extensível e local.
 - Falhas parciais não invalidam o índice inteiro.
 
-## Distribuição Windows (.exe)
+## Build e distribuição autocontida
 
-Em preparação: instalador privado x64 com modo Desktop + CLI ou somente CLI,
-runtimes privados e opção de PATH por usuário. Veja [distribuição](docs/26-distribution.md).
-Sem publicação pública automática ou assinatura digital nesta etapa.
+Os formatos de release são para x64. O ambiente **de build** precisa de Node
+22.23.2, pnpm 10.20.0, Python 3.11+ (Windows: CPython 3.13 x64 com Tk),
+Make e, no Windows, Inno Setup 6.7.4 + compilador .NET Framework csc.
+No Linux, também dpkg-deb, tar, file (libmagic), ferramentas POSIX e uma sessão gráfica X11/XWayland
+para validar a GUI. O build baixa entradas fixadas por SHA-256 se não fornecidas
+em LINUX_INPUTS. Instale as dependências do próprio Atlas no checkout confiável:
 
-## Instalação do candidato privado
+```sh
+pnpm install --frozen-lockfile
+make help
+make build
+make test
+```
+
+| Comando | Saída |
+| --- | --- |
+| `make build` | JavaScript e frontend compilados para desenvolvimento; não é distribuição |
+| `make build-windows INNO_COMPILER="C:/tools/ISCC.exe"` | Instalador e ZIPs em dist/release/windows/release/ |
+| `make build-linux` | DEBs, tarballs e AppImage em dist/release/linux/release/ |
+| `make package-linux` | Alias de build-linux (não é uma etapa adicional) |
+| `make test` | Lint, typecheck, testes |
+| `make help` | Lista de comandos |
+| `make winget-manifest` | Manifesto local com hash do Setup (metadados/URL aprovados obrigatórios) |
+
+Use `OUT=/caminho/novo` para trocar a raiz de build. O diretório de saída
+de cada plataforma deve ser novo; não sobrescreve release anterior. Execute
+o build Windows no Windows x64 e Linux no Linux x86_64 (ou WSL/CI).
+Sem Make no Windows, execute:
+
+```powershell
+powershell -NoProfile -File scripts/build-windows.ps1 -Output C:\temp\atlas-win -InnoCompiler C:\tools\ISCC.exe
+```
+
+Sem Make no Linux:
+
+```sh
+python3 scripts/build-linux.py --output /tmp/atlas-linux
+```
+
+### Formatos de distribuição
+
+| Formato | Arquivo (versão 0.1.0) | Uso |
+| --- | --- | --- |
+| Windows Setup | CodeFlowAtlas-Setup-0.1.0-win-x64.exe | Assistente completo ou CLI; PATH opcional; desinstalador |
+| Windows portátil | CodeFlowAtlas-0.1.0-win-x64-desktop.zip | Extrair e abrir CodeFlowAtlas.exe, ou bin/codeflow.exe |
+| Windows portátil CLI | CodeFlowAtlas-0.1.0-win-x64-cli.zip | Extrair e executar bin/codeflow.exe; PATH manual se desejado |
+| Debian/Ubuntu CLI | codeflow-atlas_0.1.0_amd64.deb | Núcleo e comando codeflow em /usr/bin |
+| Debian/Ubuntu desktop | codeflow-atlas-desktop_0.1.0_amd64.deb | Componente adicional; codeflow-atlas no menu de aplicativos |
+| Linux portátil | CodeFlowAtlas-0.1.0-linux-x64-desktop.tar.gz | Extrair e executar bin/codeflow-atlas ou bin/codeflow |
+| Linux portátil CLI | CodeFlowAtlas-0.1.0-linux-x64-cli.tar.gz | Extrair e executar bin/codeflow |
+| Linux AppImage | CodeFlowAtlas-0.1.0-linux-x64.AppImage | Executável desktop; subcomando cli |
+| Winget | Manifesto do Setup | Gerar localmente; publicar após aprovação pública/licença |
+
+Os pacotes finais incluem Node, Python, o frontend e as dependências do Atlas.
+Tk/CustomTkinter são incluídos no componente desktop. Não há instalação de
+Node, Python, Tk, pnpm, pip ou acesso à rede no destino para executar o Atlas.
+Linux requer kernel/glibc compatíveis (baseline Node glibc 2.28) e bibliotecas
+fundamentais do sistema; a GUI requer sessão X11/XWayland e bibliotecas
+X11/fontconfig. O DEB declara dependências de bibliotecas do SO, não runtimes
+Python/Node/Tk. AppImage sem FUSE: `--appimage-extract-and-run`.
+O navegador padrão é necessário para visualizar o grafo. Os builds são
+candidatos privados, não releases públicas; ver [status e gates](docs/28-progress.md)
+e [detalhes da distribuição](docs/26-distribution.md).
+
+**Windows:** executar Setup e selecionar tipo de instalação. Abra novo
+terminal para usar `codeflow doctor --json` e `codeflow index .`.
+
+**Linux DEB:**
+
+```sh
+# CLI apenas
+sudo apt install ./codeflow-atlas_0.1.0_amd64.deb
+# Desktop + CLI (ambos os arquivos locais)
+sudo apt install ./codeflow-atlas_0.1.0_amd64.deb ./codeflow-atlas-desktop_0.1.0_amd64.deb
+codeflow doctor --json
+codeflow-atlas
+```
+
+**Linux portátil:** extrair e executar `./CodeFlowAtlas/bin/codeflow doctor`
+ou `./CodeFlowAtlas/bin/codeflow-atlas`. Para PATH sem root, adicionar a pasta
+bin extraída ao PATH do shell, ou criar link em ~/.local/bin (não automático).
+
+**AppImage:** `chmod +x CodeFlowAtlas-0.1.0-linux-x64.AppImage`, executar o
+arquivo para desktop ou `./CodeFlowAtlas-0.1.0-linux-x64.AppImage cli doctor`.
+Sem FUSE, usar `--appimage-extract-and-run cli doctor`.
+
+**WinGet (preparação, não publicação):** gerar o manifesto com os valores reais e aprovados de INSTALLER, INSTALLER_URL, WINGET_ID, PUBLISHER, LICENSE e WINGET_OUTPUT.\n\n```sh\nmake winget-manifest INSTALLER=dist/release/windows/release/CodeFlowAtlas-Setup-0.1.0-win-x64.exe INSTALLER_URL=URL_HTTPS_DO_RELEASE WINGET_ID=Publisher.Package PUBLISHER=EDITOR_APROVADO LICENSE=LICENCA_APROVADA WINGET_OUTPUT=winget.yaml\nwinget validate --manifest winget.yaml\n```\n\nDepois de publicar, a opção CLI pode ser passada via `winget install --id ID_APROVADO --custom \"/TYPE=cli /TASKS=addpath\"`. Não há publicação automática.\n\nUse SHA256SUMS.txt para conferir integridade. Assinatura digital, distribuição
+pública e Winget ainda dependem de aprovação e gates.
+
+## ZIP legado de desenvolvimento (runtimes externos)
 
 Consulte [distribuição Windows/Linux](docs/26-distribution.md) para gerar, instalar e validar o ZIP pré-compilado, sem build no destino. Licença e distribuição pública ainda dependem de aprovação. Para abertura gráfica, use Atlas.pyw no Windows ou sh atlas-gui no Linux após a instalação.
 

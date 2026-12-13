@@ -1,0 +1,60 @@
+name: Linux private distribution
+on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'workers/**'
+      - 'scripts/**'
+      - 'Makefile'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/linux-distribution.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-package:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.2
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.6"
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare GUI validation dependencies (build runner only)
+        run: sudo apt-get update && sudo apt-get install -y file xvfb xauth libx11-6 libxext6 libxft2 libxss1 libfontconfig1 libfreetype6 zlib1g
+      - name: Build standalone runtime packages
+        run: xvfb-run -a make build-linux OUT="$RUNNER_TEMP/atlas-distribution"
+      - name: Install and remove local DEBs on disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          release="$RUNNER_TEMP/atlas-distribution/linux/release"
+          version=$(node -p "require('./package.json').version")
+          sudo dpkg -i "$release/codeflow-atlas_${version}_amd64.deb"
+          trap 'sudo dpkg -r codeflow-atlas-desktop codeflow-atlas || true' EXIT
+          test ! -e /opt/codeflow-atlas/bin/codeflow-atlas
+          PATH=/usr/bin:/bin codeflow doctor --json
+          sudo dpkg -i "$release/codeflow-atlas-desktop_${version}_amd64.deb"
+          test -x /usr/bin/codeflow-atlas
+          PATH=/usr/bin:/bin codeflow index fixtures/mixed --json > "$RUNNER_TEMP/installed-graph.json"
+          python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["snapshot"]["status"]=="complete"' "$RUNNER_TEMP/installed-graph.json"
+          sudo dpkg -r codeflow-atlas-desktop
+          test ! -e /usr/bin/codeflow-atlas
+          test -x /usr/bin/codeflow
+          sudo dpkg -r codeflow-atlas
+          test ! -e /usr/bin/codeflow
+          trap - EXIT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CodeFlowAtlas-private-linux-x64
+          path: ${{ runner.temp }}/atlas-distribution/linux/release/
+          retention-days: 7
+          if-no-files-found: error

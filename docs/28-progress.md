@@ -69,3 +69,13 @@ First hosted packaging run 48967229794 failed before staging: PowerShell Get-Com
 ### 10a - Installer diagnostics
 
 Second hosted run 48988546227 compiled the setup successfully; the job was cancelled during install/uninstall after 25 minutes, without identifying the specific operation. Added per-operation logs, flushed progress, process timeouts/tree termination, disabled Restart Manager prompts in smoke, and explicit uninstall completion checks. No claim of root cause until the next runner produces evidence. No installer ran on H4RYAN.
+
+## 10b - Distribution requirements (2026-12-13)
+
+Owner approved self-contained distributions for both platforms; no external Node, Python or Tk at destination. Make commands generate final formats: Windows setup/portable CLI and full ZIP; Linux separate core/desktop DEBs, CLI/full tarballs, AppImage. Build-only dependencies documented in README. Winget release publication and signing remain separate approval gates. No runtime install on developer machine. Linux portable CPython archive verified and Tcl/Tk files inspected in isolated Debian WSL; full package validation pending.
+
+10a: hosted run 49127346816 passed all three checks, including real installs/reinstalls/uninstalls, existing PATH preservation and private artifact upload (16681159476). Initial timeout no longer reproduced; exact cause was not proven. 10b first Linux staging detected upstream relative terminfo aliases; explicitly materialize only aliases resolving within the verified terminfo tree.
+
+### 10b - Local evidence
+
+H4RYAN Windows: relocated portable ZIPs verified by SHA-256 manifest and extracted smoke tests. CLI ZIP 56782002 bytes, desktop ZIP 60806969 bytes; both doctor ok, 3 mixed sources, SQLite equivalence, web host shutdown, and desktop Tk initialized. Debian 12 WSL isolated /tmp/atlas-10b-linux-un4kvydf: both packaged modes used Node 22.23.2 and Python 3.13.11 despite poisoned PATH; three sources, SQLite equivalence, Tcl library inside private runtime and Tk window with display. Tarballs 82169604/85990874 bytes (CLI/desktop), DEBs 55473524/2741780 bytes (core/desktop overlay), AppImage 79256056 bytes with successful extract-and-run CLI doctor. AppImage first build lacked file on WSL; supplied Debian file/libmagic build tools extracted in a temporary folder, no system installation; final AppImage succeeded. Added build-only file preflight and hosted dependency. Actual DEB install/remove reserved to disposable hosted runner; no modification of developer system PATH or package registry. WinGet generator emits local manifest only; real publisher/license/URL and public release still pending.

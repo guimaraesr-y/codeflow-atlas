@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=CodeFlow Atlas
+Comment=Explore code flows without executing the project
+Exec=codeflow-atlas
+Icon=codeflow-atlas
+Type=Application
+Categories=Development;
+Terminal=false

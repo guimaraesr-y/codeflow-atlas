@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/usr/lib/codeflow-atlas
+if [ "${1:-}" = cli ]; then
+    shift
+    exec "$ROOT/bin/codeflow" "$@"
+fi
+exec "$ROOT/bin/codeflow-atlas" "$@"
